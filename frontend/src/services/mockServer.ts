@@ -556,111 +556,27 @@ export function createMockServer(
     return null;
   };
 
-  const resolveInitialRound = (requestId?: string | null): void => {
-    while (room.pendingInitialIds.length > 0) {
-      const nextBotId = room.pendingInitialIds.find((id) =>
-        room.participants.some((p) => p.participantId === id && p.isBot),
-      );
-      if (!nextBotId) {
-        return;
-      }
-      const bot = room.participants.find((p) => p.participantId === nextBotId);
-      if (!bot) {
-        return;
-      }
-      const dice = rollDice();
-      const total = dice[0] + dice[1];
-      room.initialRolls[bot.participantId] = total;
-      room.pendingInitialIds = room.pendingInitialIds.filter(
-        (id) => id !== bot.participantId,
-      );
+  const recordInitialRoll = (
+    participant: MockParticipant,
+    requestId?: string | null,
+  ): void => {
+    const dice = rollDice();
+    const total = dice[0] + dice[1];
+    room.initialRolls[participant.participantId] = total;
+    room.pendingInitialIds = room.pendingInitialIds.filter(
+      (id) => id !== participant.participantId,
+    );
 
-      if (room.pendingInitialIds.length > 0) {
-        emit({
-          event: 'match.initial_roll_result',
-          delivery: 'broadcast',
-          timestamp_ms: now(),
-          room_id: 'global',
-          request_id: null,
-          payload: {
-            participant_id: bot.participantId,
-            display_name: bot.displayName,
-            dice,
-            total,
-            tie_break_round: room.tieBreakRound,
-            pending_participants: [...room.pendingInitialIds],
-            winner_participant_id: null,
-          },
-        });
-        continue;
-      }
-
-      const maxTotal = Math.max(...Object.values(room.initialRolls));
-      const tied = Object.entries(room.initialRolls)
-        .filter(([, score]) => score === maxTotal)
-        .map(([id]) => id);
-
-      if (tied.length === 1) {
-        const winnerId = tied[0];
-        emit({
-          event: 'match.initial_roll_result',
-          delivery: 'broadcast',
-          timestamp_ms: now(),
-          room_id: 'global',
-          request_id: null,
-          payload: {
-            participant_id: bot.participantId,
-            display_name: bot.displayName,
-            dice,
-            total,
-            tie_break_round: room.tieBreakRound,
-            pending_participants: [],
-            winner_participant_id: winnerId,
-          },
-        });
-        room.status = 'IN_PROGRESS';
-        room.activeTurnIndex = room.turnOrder.indexOf(winnerId);
-        room.turnPhase = 'WAIT_ROLL';
-        room.jailAttemptsLeft = 3;
-        room.consecutivePairs = 0;
-        room.turnDeadlineMs = now() + 60_000;
-        const winner = room.participants.find(
-          (p) => p.participantId === winnerId,
-        );
-        if (winner?.color) {
-          emit({
-            event: 'match.turn_changed',
-            delivery: 'broadcast',
-            timestamp_ms: now(),
-            room_id: 'global',
-            request_id: requestId ?? null,
-            payload: {
-              active_participant_id: winner.participantId,
-              active_color: winner.color,
-              turn_phase: 'WAIT_ROLL',
-              turn_deadline_ms: winner.isBot ? null : room.turnDeadlineMs,
-              jail_attempts_left: 3,
-              consecutive_pairs: 0,
-              reason: 'INITIAL_WINNER',
-              notice_text: `Turno inicial para ${winner.displayName}.`,
-            },
-          });
-        }
-        return;
-      }
-
-      room.tieBreakRound += 1;
-      room.pendingInitialIds = tied;
-      room.initialRolls = {};
+    if (room.pendingInitialIds.length > 0) {
       emit({
         event: 'match.initial_roll_result',
         delivery: 'broadcast',
         timestamp_ms: now(),
         room_id: 'global',
-        request_id: null,
+        request_id: requestId ?? null,
         payload: {
-          participant_id: bot.participantId,
-          display_name: bot.displayName,
+          participant_id: participant.participantId,
+          display_name: participant.displayName,
           dice,
           total,
           tie_break_round: room.tieBreakRound,
@@ -669,6 +585,107 @@ export function createMockServer(
         },
       });
       return;
+    }
+
+    const maxTotal = Math.max(...Object.values(room.initialRolls));
+    const tied = Object.entries(room.initialRolls)
+      .filter(([, score]) => score === maxTotal)
+      .map(([id]) => id);
+
+    if (tied.length === 1) {
+      const winnerId = tied[0];
+      emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: requestId ?? null,
+        payload: {
+          participant_id: participant.participantId,
+          display_name: participant.displayName,
+          dice,
+          total,
+          tie_break_round: room.tieBreakRound,
+          pending_participants: [],
+          winner_participant_id: winnerId,
+        },
+      });
+      room.status = 'IN_PROGRESS';
+      room.activeTurnIndex = room.turnOrder.indexOf(winnerId);
+      room.turnPhase = 'WAIT_ROLL';
+      room.jailAttemptsLeft = 3;
+      room.consecutivePairs = 0;
+      room.turnDeadlineMs = now() + 60_000;
+      const winner = room.participants.find(
+        (p) => p.participantId === winnerId,
+      );
+      if (winner?.color) {
+        emit({
+          event: 'match.turn_changed',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: null,
+          payload: {
+            active_participant_id: winner.participantId,
+            active_color: winner.color,
+            turn_phase: 'WAIT_ROLL',
+            turn_deadline_ms: winner.isBot ? null : room.turnDeadlineMs,
+            jail_attempts_left: 3,
+            consecutive_pairs: 0,
+            reason: 'INITIAL_WINNER',
+            notice_text: `Turno inicial para ${winner.displayName}.`,
+          },
+        });
+      }
+      return;
+    }
+
+    room.tieBreakRound += 1;
+    room.pendingInitialIds = tied;
+    room.initialRolls = {};
+    emit({
+      event: 'match.initial_roll_result',
+      delivery: 'broadcast',
+      timestamp_ms: now(),
+      room_id: 'global',
+      request_id: requestId ?? null,
+      payload: {
+        participant_id: participant.participantId,
+        display_name: participant.displayName,
+        dice,
+        total,
+        tie_break_round: room.tieBreakRound,
+        pending_participants: [...room.pendingInitialIds],
+        winner_participant_id: null,
+      },
+    });
+  };
+
+  const resolveInitialRound = (): void => {
+    const participantById = new Map(
+      room.participants.map((p) => [p.participantId, p]),
+    );
+    while (room.status === 'INITIAL_ROLL' && room.pendingInitialIds.length > 0) {
+      const hasPendingHuman = room.pendingInitialIds.some((id) => {
+        const candidate = participantById.get(id);
+        return candidate !== undefined && !candidate.isBot;
+      });
+      if (hasPendingHuman) {
+        return;
+      }
+      const nextBotId = room.pendingInitialIds.find((id) => {
+        const candidate = participantById.get(id);
+        return candidate !== undefined && candidate.isBot;
+      });
+      if (!nextBotId) {
+        return;
+      }
+      const bot = participantById.get(nextBotId);
+      if (!bot) {
+        return;
+      }
+      recordInitialRoll(bot, null);
     }
   };
 
@@ -1081,31 +1098,8 @@ export function createMockServer(
       if (!participant) {
         return;
       }
-      const dice = rollDice();
-      const total = dice[0] + dice[1];
-      room.initialRolls[participant.participantId] = total;
-      room.pendingInitialIds = room.pendingInitialIds.filter(
-        (id) => id !== participant.participantId,
-      );
-
-      emit({
-        event: 'match.initial_roll_result',
-        delivery: 'broadcast',
-        timestamp_ms: now(),
-        room_id: 'global',
-        request_id: envelope.request_id ?? null,
-        payload: {
-          participant_id: participant.participantId,
-          display_name: participant.displayName,
-          dice,
-          total,
-          tie_break_round: room.tieBreakRound,
-          pending_participants: [...room.pendingInitialIds],
-          winner_participant_id: null,
-        },
-      });
-
-      resolveInitialRound(envelope.request_id);
+      recordInitialRoll(participant, envelope.request_id);
+      resolveInitialRound();
       return;
     }
 
@@ -1327,12 +1321,79 @@ export function createMockServer(
         );
         return;
       }
-      const movedTokens: MovedTokenRecord[] = [];
-      const captures: CaptureRecord[] = [];
       const tokenById = new Map(
         participant.tokens.map((t) => [t.tokenId, t]),
       );
-      for (const intent of envelope.payload.moves) {
+      const [d1, d2] = room.pendingDice;
+      const plannedMoves: Array<{
+        token: MockToken;
+        from: NodeId;
+        to: NodeId;
+        steps: number;
+      }> = [];
+
+      if (envelope.payload.moves.length === 2) {
+        const [firstIntent, secondIntent] = envelope.payload.moves;
+        if (firstIntent.token_id === secondIntent.token_id) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'Debes elegir dos fichas distintas para dividir los dados.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        const firstToken = tokenById.get(firstIntent.token_id);
+        const secondToken = tokenById.get(secondIntent.token_id);
+        if (
+          !firstToken ||
+          !secondToken ||
+          firstToken.stepsFromSalida < 0 ||
+          secondToken.stepsFromSalida < 0
+        ) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'Las fichas seleccionadas deben estar en juego.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        const directOrder =
+          advanceNode(firstToken.nodeId, participant.color, d1) ===
+            firstIntent.to_node_id &&
+          advanceNode(secondToken.nodeId, participant.color, d2) ===
+            secondIntent.to_node_id;
+        const swappedOrder =
+          advanceNode(firstToken.nodeId, participant.color, d2) ===
+            firstIntent.to_node_id &&
+          advanceNode(secondToken.nodeId, participant.color, d1) ===
+            secondIntent.to_node_id;
+        if (!directOrder && !swappedOrder) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'La casilla destino no coincide con el conteo de dados.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        plannedMoves.push(
+          {
+            token: firstToken,
+            from: firstToken.nodeId,
+            to: firstIntent.to_node_id,
+            steps: directOrder ? d1 : d2,
+          },
+          {
+            token: secondToken,
+            from: secondToken.nodeId,
+            to: secondIntent.to_node_id,
+            steps: directOrder ? d2 : d1,
+          },
+        );
+      } else {
+        const intent = envelope.payload.moves[0];
         const token = tokenById.get(intent.token_id);
         if (!token || token.stepsFromSalida < 0) {
           emitError(
@@ -1343,21 +1404,12 @@ export function createMockServer(
           );
           return;
         }
-        const from = token.nodeId;
-        const [d1, d2] = room.pendingDice;
-        const steps =
-          envelope.payload.moves.length === 1
-            ? advanceNode(from, participant.color, d1 + d2) === intent.to_node_id
-              ? d1 + d2
-              : advanceNode(from, participant.color, d1) === intent.to_node_id
-                ? d1
-                : d2
-            : advanceNode(from, participant.color, d1) === intent.to_node_id
-              ? d1
-              : d2;
-        if (
-          advanceNode(from, participant.color, steps) !== intent.to_node_id
-        ) {
+        const candidateSteps = [d1 + d2, d1, d2].find(
+          (steps) =>
+            advanceNode(token.nodeId, participant.color as PlayerColor, steps) ===
+            intent.to_node_id,
+        );
+        if (candidateSteps === undefined) {
           emitError(
             'ILLEGAL_MOVE',
             'La casilla destino no coincide con el conteo de dados.',
@@ -1366,22 +1418,37 @@ export function createMockServer(
           );
           return;
         }
-        token.nodeId = intent.to_node_id;
-        token.stepsFromSalida += steps;
-        movedTokens.push({
-          participant_id: participant.participantId,
-          token_id: token.tokenId,
-          color: participant.color,
-          from_node_id: from,
-          to_node_id: intent.to_node_id,
-          steps_from_salida: token.stepsFromSalida,
+        plannedMoves.push({
+          token,
+          from: token.nodeId,
+          to: intent.to_node_id,
+          steps: candidateSteps,
         });
-        captures.push(...applyCaptures(participant.participantId, intent.to_node_id));
       }
 
-      const wasPair = room.pendingDice[0] === room.pendingDice[1];
+      const movedTokens: MovedTokenRecord[] = [];
+      const captures: CaptureRecord[] = [];
+      for (const plan of plannedMoves) {
+        plan.token.nodeId = plan.to;
+        plan.token.stepsFromSalida += plan.steps;
+        movedTokens.push({
+          participant_id: participant.participantId,
+          token_id: plan.token.tokenId,
+          color: participant.color,
+          from_node_id: plan.from,
+          to_node_id: plan.to,
+          steps_from_salida: plan.token.stepsFromSalida,
+        });
+        captures.push(...applyCaptures(participant.participantId, plan.to));
+      }
+
+      const wasPair = d1 === d2;
       const actionKind: ActionKind =
-        envelope.payload.moves.length === 2 ? 'MOVE_SPLIT' : 'MOVE_SUM';
+        plannedMoves.length === 2
+          ? 'MOVE_SPLIT'
+          : plannedMoves[0].steps === d1 + d2
+            ? 'MOVE_SUM'
+            : 'MOVE_SINGLE';
       emit({
         event: 'match.board_updated',
         delivery: 'broadcast',
@@ -1404,6 +1471,148 @@ export function createMockServer(
         return;
       }
       advanceTurn(wasPair ? 'PAIRS_RETAIN' : 'NORMAL', null);
+      return;
+    }
+
+    if (envelope.event === 'match.jail_choice') {
+      if (
+        room.turnPhase !== 'WAIT_ACTION' ||
+        !room.pendingDice ||
+        room.pendingDice[0] !== room.pendingDice[1]
+      ) {
+        emitError(
+          'INVALID_PHASE',
+          'No corresponde elegir salida de cárcel en este momento.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
+      if (inJail.length === 0 || inJail.length > 3) {
+        emitError(
+          'ILLEGAL_MOVE',
+          'No hay entre 1 y 3 fichas disponibles en la cárcel.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+
+      const salida = SALIDA_NODE[participant.color];
+      if (envelope.payload.choice === 'EXIT_ALL') {
+        const movedTokens: MovedTokenRecord[] = inJail.map((t) => {
+          const from = t.nodeId;
+          t.nodeId = salida;
+          t.stepsFromSalida = 0;
+          return {
+            participant_id: participant.participantId,
+            token_id: t.tokenId,
+            color: participant.color as PlayerColor,
+            from_node_id: from,
+            to_node_id: salida,
+            steps_from_salida: 0,
+          };
+        });
+        emit({
+          event: 'match.board_updated',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: envelope.request_id ?? null,
+          payload: {
+            actor_participant_id: participant.participantId,
+            is_bot: participant.isBot,
+            action_kind: 'JAIL_EXIT_ALL',
+            moved_tokens: movedTokens,
+            captures: [],
+            tokens_snapshot: buildTokensSnapshot(),
+            notice_text: `${participant.displayName} sacó ${movedTokens.length} ficha(s) a salida.`,
+          },
+        });
+        advanceTurn('PAIRS_RETAIN', null);
+        return;
+      }
+
+      if (inJail.length > 2) {
+        emitError(
+          'ILLEGAL_MOVE',
+          'Con 3 fichas en cárcel solo puedes sacar las 3.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const moveIntent = envelope.payload.move;
+      const moveToken = participant.tokens.find(
+        (t) => t.tokenId === moveIntent.token_id && t.stepsFromSalida >= 0,
+      );
+      const dieValue = room.pendingDice[0];
+      if (
+        !moveToken ||
+        advanceNode(moveToken.nodeId, participant.color, dieValue) !==
+          moveIntent.to_node_id
+      ) {
+        emitError(
+          'ILLEGAL_MOVE',
+          'Movimiento inválido al salir de cárcel.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+
+      const exited = inJail[0];
+      const exitedFrom = exited.nodeId;
+      exited.nodeId = salida;
+      exited.stepsFromSalida = 0;
+
+      const movedFrom = moveToken.nodeId;
+      moveToken.nodeId = moveIntent.to_node_id;
+      moveToken.stepsFromSalida += dieValue;
+      const captures = applyCaptures(
+        participant.participantId,
+        moveIntent.to_node_id,
+      );
+
+      emit({
+        event: 'match.board_updated',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: envelope.request_id ?? null,
+        payload: {
+          actor_participant_id: participant.participantId,
+          is_bot: participant.isBot,
+          action_kind: 'JAIL_EXIT_ONE_AND_MOVE',
+          moved_tokens: [
+            {
+              participant_id: participant.participantId,
+              token_id: exited.tokenId,
+              color: participant.color,
+              from_node_id: exitedFrom,
+              to_node_id: salida,
+              steps_from_salida: 0,
+            },
+            {
+              participant_id: participant.participantId,
+              token_id: moveToken.tokenId,
+              color: participant.color,
+              from_node_id: movedFrom,
+              to_node_id: moveIntent.to_node_id,
+              steps_from_salida: moveToken.stepsFromSalida,
+            },
+          ],
+          captures,
+          tokens_snapshot: buildTokensSnapshot(),
+          notice_text: `${participant.displayName} sacó una ficha y avanzó otra.`,
+        },
+      });
+      if (participant.tokens.every((t) => t.nodeId === 'META')) {
+        finishMatch(participant, 'FOUR_TOKENS_META', null);
+        return;
+      }
+      advanceTurn('PAIRS_RETAIN', null);
       return;
     }
 
