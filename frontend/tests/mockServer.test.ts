@@ -239,13 +239,14 @@ describe('services/mockServer (T016)', () => {
     expect(started?.payload.tokens_snapshot).toHaveLength(8);
   });
 
-  it('handles initial roll tie-break, turn assignment, dice roll, and private recommendation', () => {
+  it('handles initial roll tie-break, turn assignment, jail exit, dice roll, and private recommendation', () => {
     const { server, messages } = createTestHarness([
       [3, 3],
       [3, 3],
       [6, 5],
       [2, 1],
       [5, 5],
+      [4, 2],
     ]);
 
     server.send(
@@ -287,6 +288,7 @@ describe('services/mockServer (T016)', () => {
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: token }));
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: token }));
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
 
     const invalidPhase = messages.find(
       (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
@@ -304,18 +306,29 @@ describe('services/mockServer (T016)', () => {
     expect(turnChanged?.payload.active_color).toBe('RED');
     expect(turnChanged?.payload.reason).toBe('INITIAL_WINNER');
 
-    const diceRolled = messages.find(
+    const diceRolls = messages.filter(
       (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
         m.event === 'match.dice_rolled',
     );
-    expect(diceRolled?.payload.dice).toEqual([5, 5]);
-    expect(diceRolled?.payload.is_pair).toBe(true);
+    expect(diceRolls).toHaveLength(2);
+    expect(diceRolls[0].payload.dice).toEqual([5, 5]);
+    expect(diceRolls[0].payload.is_pair).toBe(true);
+    expect(diceRolls[1].payload.dice).toEqual([4, 2]);
+    expect(diceRolls[1].payload.turn_phase).toBe('WAIT_ACTION');
+
+    const jailExitUpdate = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+        m.event === 'match.board_updated',
+    );
+    expect(jailExitUpdate?.payload.action_kind).toBe('JAIL_EXIT_ALL');
+    expect(jailExitUpdate?.payload.moved_tokens).toHaveLength(4);
 
     const recommendation = messages.find(
       (m): m is Extract<ServerToClientEnvelope, { event: 'match.move_recommendation' }> =>
         m.event === 'match.move_recommendation',
     );
     expect(recommendation?.delivery).toBe('unicast');
+    expect(recommendation?.payload.action_kind).toBe('MOVE_SUM');
     expect(recommendation?.payload.justification.length).toBeGreaterThan(0);
   });
 
