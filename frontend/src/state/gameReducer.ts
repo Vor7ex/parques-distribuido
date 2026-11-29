@@ -219,7 +219,21 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       };
 
     case 'match.initial_roll_result': {
-      const nextRolls =
+      const roundResetForTie =
+        envelope.payload.pending_participants.includes(
+          envelope.payload.participant_id,
+        );
+      if (roundResetForTie) {
+        return {
+          ...state,
+          match: {
+            ...state.match,
+            initialRolls: {},
+            pendingInitialIds: envelope.payload.pending_participants,
+          },
+        };
+      }
+      const baseRolls =
         envelope.payload.tie_break_round > 0 &&
         Object.values(state.match.initialRolls).some(
           (entry) => entry.round < envelope.payload.tie_break_round,
@@ -231,7 +245,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         match: {
           ...state.match,
           initialRolls: {
-            ...nextRolls,
+            ...baseRolls,
             [envelope.payload.participant_id]: {
               dice: envelope.payload.dice,
               total: envelope.payload.total,
