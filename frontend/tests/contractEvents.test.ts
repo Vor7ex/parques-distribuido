@@ -456,4 +456,152 @@ describe('contracts/events (T014)', () => {
     expect(validateClientEnvelope(extraMoveOnExitAll)).toBe(false);
     expect(validateServerEnvelope(wrongDeliveryBroadcast)).toBe(false);
   });
+
+  it('throws when building protected client events without a session token', () => {
+    expect(() =>
+      buildClientEnvelope('room.join', {}, { sessionToken: '' }),
+    ).toThrow(/session_token/i);
+    expect(() =>
+      buildClientEnvelope('auth.logout', {}, { sessionToken: '' }),
+    ).toThrow(/session_token/i);
+    expect(() =>
+      buildClientEnvelope('stats.query', {}, { sessionToken: '' }),
+    ).toThrow(/session_token/i);
+  });
+
+  it('accepts optional empty payloads for room.add_bot and stats.query', () => {
+    const addBotAuto = buildClientEnvelope('room.add_bot', {}, { sessionToken: 'tok-1' });
+    const ownStats = buildClientEnvelope('stats.query', {}, { sessionToken: 'tok-1' });
+
+    expect(validateClientEnvelope(addBotAuto)).toBe(true);
+    expect(validateClientEnvelope(ownStats)).toBe(true);
+  });
+
+  it('enforces cardinality bounds on moves, recommendations, board snapshots, and stats lists', () => {
+    const splitMove = buildClientEnvelope(
+      'match.move_token',
+      {
+        moves: [
+          { token_id: 0, to_node_id: 'TRACK_04' },
+          { token_id: 1, to_node_id: 'TRACK_02' },
+        ],
+      },
+      { sessionToken: 'tok-1' },
+    );
+    const threeMovesInvalid = {
+      event: 'match.move_token',
+      session_token: 'tok-1',
+      room_id: 'global',
+      payload: {
+        moves: [
+          { token_id: 0, to_node_id: 'TRACK_04' },
+          { token_id: 1, to_node_id: 'TRACK_02' },
+          { token_id: 2, to_node_id: 'TRACK_03' },
+        ],
+      },
+    };
+    const maxRecommendation: ServerToClientEnvelope = {
+      event: 'match.move_recommendation',
+      delivery: 'unicast',
+      timestamp_ms: 1795980001000,
+      room_id: 'global',
+      request_id: null,
+      payload: {
+        recommendation_id: 'rec-2',
+        dice: [6, 6],
+        action_kind: 'JAIL_EXIT_ALL',
+        suggested_moves: [
+          { token_id: 0, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+          { token_id: 1, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+          { token_id: 2, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+        ],
+        justification: 'Saca las 3 fichas de la cárcel y repite turno.',
+      },
+    };
+    const overStepsRecommendation = {
+      ...maxRecommendation,
+      payload: {
+        ...maxRecommendation.payload,
+        suggested_moves: [
+          { token_id: 0, from_node_id: 'TRACK_00', to_node_id: 'TRACK_13', steps: 13 },
+        ],
+      },
+    };
+    const zeroHistoryStats: ServerToClientEnvelope = {
+      event: 'stats.response',
+      delivery: 'unicast',
+      timestamp_ms: 1795980001100,
+      request_id: 'req-20',
+      payload: {
+        personal_history: [],
+        leaderboard: [],
+        target_probability: {
+          username: 'nuevo',
+          matches_played: 0,
+          matches_won: 0,
+          win_probability_pct: 0,
+          has_history: false,
+        },
+      },
+    };
+    const oversizedLeaderboardStats = {
+      ...zeroHistoryStats,
+      payload: {
+        ...zeroHistoryStats.payload,
+        leaderboard: Array.from({ length: 11 }, (_, index) => ({
+          username: `player_${index}`,
+          matches_won: 1,
+          matches_played: 2,
+          win_rate_pct: 50,
+        })),
+      },
+    };
+    const tooFewTokensSnapshot = {
+      event: 'match.board_updated',
+      delivery: 'broadcast',
+      timestamp_ms: 1795980001200,
+      room_id: 'global',
+      request_id: null,
+      payload: {
+        actor_participant_id: 'u-1',
+        is_bot: false,
+        action_kind: 'MOVE_SINGLE',
+        moved_tokens: [],
+        captures: [],
+        tokens_snapshot: [
+          { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'TRACK_01', steps_from_salida: 1 },
+          { participant_id: 'u-1', token_id: 1, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+          { participant_id: 'u-1', token_id: 2, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+        ],
+        notice_text: 'Snapshot incompleto.',
+      },
+    };
+
+    expect(validateClientEnvelope(splitMove)).toBe(true);
+    expect(validateClientEnvelope(threeMovesInvalid)).toBe(false);
+    expect(validateServerEnvelope(maxRecommendation)).toBe(true);
+    expect(validateServerEnvelope(overStepsRecommendation)).toBe(false);
+    expect(validateServerEnvelope(zeroHistoryStats)).toBe(true);
+    expect(validateServerEnvelope(oversizedLeaderboardStats)).toBe(false);
+    expect(validateServerEnvelope(tooFewTokensSnapshot)).toBe(false);
+  });
+
+  it('rejects invalid username format and short passwords in auth payloads', () => {
+    const shortUsername = buildClientEnvelope('auth.register', {
+      username: 'ab',
+      password: 'secret-password',
+    });
+    const spaceInUsername = buildClientEnvelope('auth.login', {
+      username: 'ana maria',
+      password: 'secret-password',
+    });
+    const shortPassword = buildClientEnvelope('auth.register', {
+      username: 'ana',
+      password: '123',
+    });
+
+    expect(validateClientEnvelope(shortUsername)).toBe(false);
+    expect(validateClientEnvelope(spaceInUsername)).toBe(false);
+    expect(validateClientEnvelope(shortPassword)).toBe(false);
+  });
 });
