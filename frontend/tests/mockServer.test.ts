@@ -374,4 +374,563 @@ describe('services/mockServer (T016)', () => {
     );
     expect(notFound?.payload.code).toBe('USER_NOT_FOUND');
   });
+
+  it('reassigns host on room.leave and blocks late joins with ROOM_LOCKED', () => {
+    const { server, messages } = createTestHarness();
+
+    const registerLogin = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      if (!auth) {
+        throw new Error(`Expected auth for ${username}`);
+      }
+      return auth.payload;
+    };
+
+    const ana = registerLogin('ana');
+    const luis = registerLogin('luis');
+    const sofia = registerLogin('sofia');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: ana.session_token }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: luis.session_token }));
+    server.send(buildClientEnvelope('room.leave', {}, { sessionToken: ana.session_token }));
+
+    const afterHostLeave = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'room.state_updated' }> =>
+          m.event === 'room.state_updated',
+      );
+    expect(afterHostLeave?.payload.host_user_id).toBe(luis.user_id);
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: ana.session_token }));
+    server.send(
+      buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: ana.session_token }),
+    );
+    server.send(
+      buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: luis.session_token }),
+    );
+    server.send(
+      buildClientEnvelope('room.start_match', {}, { sessionToken: luis.session_token }),
+    );
+    server.send(
+      buildClientEnvelope('room.join', {}, { sessionToken: sofia.session_token }),
+    );
+
+    const lastError = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
+          m.event === 'server.error',
+      );
+    expect(lastError?.payload.code).toBe('ROOM_LOCKED');
+  });
+
+  it('passes turn after 3 failed jail exit attempts', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [1, 2],
+      [3, 4],
+      [5, 6],
+    ]);
+
+    server.send(
+      buildClientEnvelope('auth.register', { username: 'ana', password: 'secret-password' }),
+    );
+    server.send(
+      buildClientEnvelope('auth.login', { username: 'ana', password: 'secret-password' }),
+    );
+    const auth = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+        m.event === 'auth.authenticated',
+    );
+    if (!auth) {
+      throw new Error('Expected auth');
+    }
+    const token = auth.payload.session_token;
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: token }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: token }));
+    server.send(buildClientEnvelope('room.add_bot', { color: 'YELLOW' }, { sessionToken: token }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: token }));
+
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    );
+    if (!syncReq) {
+      throw new Error('Expected syncReq');
+    }
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: token },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: token }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
+
+    const rolls = messages.filter(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(rolls.map((r) => r.payload.jail_attempts_left)).toEqual([2, 1, 0]);
+
+    const lastTurn = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.turn_changed' }> =>
+          m.event === 'match.turn_changed',
+      );
+    expect(lastTurn?.payload.reason).toBe('NO_LEGAL_MOVES');
+    expect(lastTurn?.payload.active_color).toBe('YELLOW');
+  });
+
+  it('rejects out-of-turn actions with NOT_YOUR_TURN and duplicate roll with INVALID_PHASE', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 5],
+      [4, 2],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      if (!auth) {
+        throw new Error(`Expected auth for ${username}`);
+      }
+      return auth.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+
+    const syncRequests = messages.filter(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    );
+    const syncId = syncRequests[0].payload.sync_id;
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncId, client_time_ms: syncRequests[0].payload.server_t0_ms },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncId, client_time_ms: syncRequests[0].payload.server_t0_ms },
+        { sessionToken: tokenLuis },
+      ),
+    );
+
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+
+    const errors = messages
+      .filter(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
+          m.event === 'server.error',
+      )
+      .map((m) => m.payload.code);
+    expect(errors).toEqual(['NOT_YOUR_TURN', 'INVALID_PHASE']);
+  });
+
+  it('keeps board state atomic when a split move contains a duplicate token or illegal second step', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 5],
+      [4, 2],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      if (!auth) {
+        throw new Error(`Expected auth for ${username}`);
+      }
+      return auth.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    );
+    if (!syncReq) {
+      throw new Error('Expected syncReq');
+    }
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenLuis },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        {
+          moves: [
+            { token_id: 0, to_node_id: 'TRACK_04' },
+            { token_id: 0, to_node_id: 'TRACK_06' },
+          ],
+        },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        {
+          moves: [
+            { token_id: 0, to_node_id: 'TRACK_04' },
+            { token_id: 1, to_node_id: 'TRACK_10' },
+          ],
+        },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        {
+          moves: [
+            { token_id: 0, to_node_id: 'TRACK_04' },
+            { token_id: 1, to_node_id: 'TRACK_02' },
+          ],
+        },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    const errors = messages
+      .filter(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
+          m.event === 'server.error',
+      )
+      .map((m) => m.payload.code);
+    expect(errors).toEqual(['ILLEGAL_MOVE', 'ILLEGAL_MOVE']);
+
+    const lastBoard = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+          m.event === 'match.board_updated',
+      );
+    expect(lastBoard?.payload.action_kind).toBe('MOVE_SPLIT');
+    expect(lastBoard?.payload.moved_tokens.map((t) => [t.token_id, t.to_node_id])).toEqual([
+      [0, 'TRACK_04'],
+      [1, 'TRACK_02'],
+    ]);
+  });
+
+  it('handles match.jail_choice EXIT_ONE_AND_MOVE when 1 token is in jail', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 5],
+      [6, 6],
+      [6, 5],
+      [5, 5],
+      [4, 2],
+      [3, 3],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      if (!auth) {
+        throw new Error(`Expected auth for ${username}`);
+      }
+      return auth.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    );
+    if (!syncReq) {
+      throw new Error('Expected syncReq');
+    }
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenLuis },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_12' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_23' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_23' }] },
+        { sessionToken: tokenLuis },
+      ),
+    );
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        {
+          choice: 'EXIT_ONE_AND_MOVE',
+          move: { token_id: 1, to_node_id: 'TRACK_03' },
+        },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    const lastBoard = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+          m.event === 'match.board_updated',
+      );
+    expect(lastBoard?.payload.action_kind).toBe('JAIL_EXIT_ONE_AND_MOVE');
+    expect(lastBoard?.payload.moved_tokens.map((m) => [m.token_id, m.to_node_id])).toEqual([
+      [0, 'TRACK_00'],
+      [1, 'TRACK_03'],
+    ]);
+  });
+
+  it('captures rival tokens only on ordinary cells and keeps SALIDA immune', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 5],
+      [6, 6],
+      [3, 2],
+      [5, 5],
+      [4, 2],
+      [4, 2],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      if (!auth) {
+        throw new Error(`Expected auth for ${username}`);
+      }
+      return auth.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    );
+    if (!syncReq) {
+      throw new Error('Expected syncReq');
+    }
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(
+      buildClientEnvelope(
+        'time.sync_client_time',
+        { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms },
+        { sessionToken: tokenLuis },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_12' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_17' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    const luisJailExit = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+          m.event === 'match.board_updated',
+      );
+    expect(luisJailExit?.payload.captures).toEqual([]);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_23' }] },
+        { sessionToken: tokenLuis },
+      ),
+    );
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_23' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    const captureBoard = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+          m.event === 'match.board_updated',
+      );
+    expect(captureBoard?.payload.captures).toHaveLength(1);
+    expect(captureBoard?.payload.captures[0]).toMatchObject({
+      victim_token_id: 0,
+      victim_color: 'YELLOW',
+      sent_from_node_id: 'TRACK_23',
+      sent_to_node_id: 'JAIL_YELLOW',
+    });
+  });
 });
