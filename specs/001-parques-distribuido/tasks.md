@@ -38,8 +38,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T003 [P] Frontend: Inicializar proyecto React 19 + TypeScript + Vite + Vitest en `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts` y `frontend/index.html`
-- [ ] T004 [P] Frontend: Crear punto de entrada raíz y hoja de estilos base en `frontend/src/main.tsx`, `frontend/src/App.tsx` y `frontend/src/styles/app.css`
+- [X] T003 [P] Frontend: Inicializar proyecto React 19 + TypeScript + Vite + Vitest en `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts` y `frontend/index.html`
+- [X] T004 [P] Frontend: Crear punto de entrada raíz y hoja de estilos base en `frontend/src/main.tsx`, `frontend/src/App.tsx` y `frontend/src/styles/app.css`
 
 ### Documentación Transversal
 

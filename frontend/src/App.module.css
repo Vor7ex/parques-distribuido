@@ -1,0 +1,106 @@
+.shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1.5rem 1.5rem 2.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.header {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 0.75rem 0.5rem 0.25rem;
+}
+
+.logo {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.08em;
+  font-family: 'Fredoka', 'Arial Rounded MT Bold', 'Trebuchet MS', sans-serif;
+  font-size: clamp(2.8rem, 7vw, 4.5rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.legoLetter {
+  display: inline-block;
+  color: var(--lego-face);
+  -webkit-text-stroke: 5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 0 var(--lego-side),
+    0 4px 0 var(--lego-side),
+    0 6px 0 var(--lego-side),
+    0 8px 0 var(--ink),
+    0 13px 18px rgb(30 25 21 / 20%);
+  transform: rotate(var(--lego-tilt, 0deg));
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legoLetter:hover {
+  transform: translateY(-4px) rotate(0deg) scale(1.06);
+}
+
+.legoLetter:nth-child(1) {
+  --lego-face: var(--color-red);
+  --lego-side: var(--color-red-side);
+  --lego-tilt: -4deg;
+}
+
+.legoLetter:nth-child(2) {
+  --lego-face: var(--color-yellow);
+  --lego-side: var(--color-yellow-side);
+  --lego-tilt: 2.5deg;
+}
+
+.legoLetter:nth-child(3) {
+  --lego-face: var(--color-blue);
+  --lego-side: var(--color-blue-side);
+  --lego-tilt: -2deg;
+}
+
+.legoLetter:nth-child(4) {
+  --lego-face: var(--color-green);
+  --lego-side: var(--color-green-side);
+  --lego-tilt: 3deg;
+}
+
+.legoLetter:nth-child(5) {
+  --lego-face: var(--color-red);
+  --lego-side: var(--color-red-side);
+  --lego-tilt: -2.5deg;
+}
+
+.legoLetter:nth-child(6) {
+  --lego-face: var(--color-yellow);
+  --lego-side: var(--color-yellow-side);
+  --lego-tilt: 2deg;
+}
+
+.legoLetter:nth-child(7) {
+  --lego-face: var(--color-blue);
+  --lego-side: var(--color-blue-side);
+  --lego-tilt: -3.5deg;
+}
+
+.main {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legoLetter {
+    transition: none;
+  }
+
+  .legoLetter:hover {
+    transform: rotate(var(--lego-tilt, 0deg));
+  }
+}
