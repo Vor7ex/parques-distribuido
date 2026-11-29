@@ -1,15 +1,3 @@
-<!--
-Sync Impact Report
-- Version change: 1.1.0 -> 2.0.0
-- Modified principles:
-  - IV. Fidelidad de Reglas del Parqués de Cuatro Jugadores (redefined board topology from 96 outer / 12 Seguros text to exact 68 outer + 28 home-lane = 96 total squares, 8 Seguros, 4 Salidas, 4 jails -> Salida, and 1 shared central meta node; incorporated clarified capture, jail-exit, and 60s turn-timeout rules)
-- Updated sections:
-  - Core Principles (Principle II aligned with single active global room; Principle IV topology and rules updated; Principle VI aligned with board-action Bot interaction)
-  - Restricciones Arquitectónicas y Tecnológicas (updated Precedencia de Fuentes de Requisitos to document board topology resolution over ERS textual count of 12 Seguros)
-- Added sections: None
-- Removed sections: None
-- Follow-up TODOs: None
--->
 # Sistema de Parqués Distribuido Constitution
 
 ## Core Principles
