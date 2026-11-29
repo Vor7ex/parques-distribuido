@@ -215,4 +215,94 @@ describe('services/wsClient (T015)', () => {
     expect(statuses).toContain('error');
     expect(statuses[statuses.length - 1]).toBe('disconnected');
   });
+
+  it('transitions to error instead of throwing if WebSocket constructor fails', () => {
+    class ThrowingWebSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+
+      constructor() {
+        throw new DOMException('Invalid URL', 'SyntaxError');
+      }
+    }
+
+    const client = createWebSocketClient(
+      'invalid://url',
+      ThrowingWebSocket as unknown as typeof WebSocket,
+    );
+    const statuses: ConnectionStatus[] = [];
+    client.onStatusChange((status) => statuses.push(status));
+
+    expect(() => client.connect()).not.toThrow();
+    expect(statuses).toEqual(['error']);
+  });
+
+  it('rejects incoming envelopes whose payload is an array instead of a plain object', () => {
+    FakeWebSocket.instances = [];
+    const client = createWebSocketClient(
+      'ws://localhost:8765',
+      FakeWebSocket as unknown as typeof WebSocket,
+    );
+    const received: ServerToClientEnvelope[] = [];
+    client.subscribe((msg) => received.push(msg));
+
+    client.connect();
+    const socket = FakeWebSocket.instances[0];
+    socket.emitOpen();
+
+    socket.emitMessage(
+      JSON.stringify({
+        event: 'auth.registered',
+        delivery: 'unicast',
+        timestamp_ms: 1795980000001,
+        payload: [],
+      }),
+    );
+
+    expect(received).toHaveLength(0);
+  });
+
+  it('ignores late close events from a replaced socket connection', () => {
+    FakeWebSocket.instances = [];
+    const client = createWebSocketClient(
+      'ws://localhost:8765',
+      FakeWebSocket as unknown as typeof WebSocket,
+    );
+    const statuses: ConnectionStatus[] = [];
+    client.onStatusChange((status) => statuses.push(status));
+
+    client.connect();
+    const firstSocket = FakeWebSocket.instances[0];
+    const staleOnClose = firstSocket.onclose;
+    firstSocket.emitOpen();
+
+    client.disconnect();
+    client.connect();
+    const secondSocket = FakeWebSocket.instances[1];
+    secondSocket.emitOpen();
+
+    staleOnClose?.(new CloseEvent('close'));
+
+    expect(statuses[statuses.length - 1]).toBe('connected');
+  });
+
+  it('allows disconnect before connect and stops status updates after unsubscribe', () => {
+    FakeWebSocket.instances = [];
+    const client = createWebSocketClient(
+      'ws://localhost:8765',
+      FakeWebSocket as unknown as typeof WebSocket,
+    );
+    const statuses: ConnectionStatus[] = [];
+
+    expect(() => client.disconnect()).not.toThrow();
+
+    const unsubscribe = client.onStatusChange((status) => statuses.push(status));
+    client.connect();
+    unsubscribe();
+    FakeWebSocket.instances[0].emitOpen();
+
+    expect(statuses).toEqual(['connecting']);
+  });
 });
