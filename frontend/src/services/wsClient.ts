@@ -49,7 +49,8 @@ function isServerEnvelope(value: unknown): value is ServerToClientEnvelope {
     typeof candidate.event === 'string' &&
     (candidate.delivery === 'unicast' || candidate.delivery === 'broadcast') &&
     typeof candidate.payload === 'object' &&
-    candidate.payload !== null
+    candidate.payload !== null &&
+    !Array.isArray(candidate.payload)
   );
 }
 
@@ -77,7 +78,13 @@ export function createWebSocketClient(
       return;
     }
 
-    const ws = new WebSocketCtor(url);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocketCtor(url);
+    } catch {
+      notifyStatus('error');
+      return;
+    }
     socket = ws;
     notifyStatus('connecting');
 
