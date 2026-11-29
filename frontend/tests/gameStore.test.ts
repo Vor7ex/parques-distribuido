@@ -7,12 +7,8 @@ import type {
 } from '../src/contracts/events';
 import { createMockServer } from '../src/services/mockServer';
 import type { ConnectionStatus, GameTransport } from '../src/services/wsClient';
-import {
-  GameProvider,
-  gameReducer,
-  initialGameState,
-  useGameStore,
-} from '../src/state/gameStore';
+import { gameReducer, initialGameState } from '../src/state/gameReducer';
+import { GameProvider, useGameStore } from '../src/state/gameStore';
 
 function createFakeTransport() {
   let messageListener: ((msg: ServerToClientEnvelope) => void) | null = null;
@@ -511,7 +507,7 @@ describe('state/gameStore (T017–T018)', () => {
 
     const fake = createFakeTransport();
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(GameProvider, { transport: fake.transport }, children);
+      createElement(GameProvider, { transport: fake.transport, children });
 
     const { result, unmount } = renderHook(() => useGameStore(), { wrapper });
     expect(fake.connect).toHaveBeenCalledTimes(1);
@@ -556,7 +552,7 @@ describe('state/gameStore (T017–T018)', () => {
       },
     });
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(GameProvider, { transport: mock }, children);
+      createElement(GameProvider, { transport: mock, children });
 
     const { result } = renderHook(() => useGameStore(), { wrapper });
 
