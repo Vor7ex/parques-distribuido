@@ -67,7 +67,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
 - [X] T014 [P] Frontend: Crear tipos estrictos TypeScript para los 16 eventos entrantes y 16 eventos salientes (`unicast` / `broadcast`) de `contracts/events.schema.json` en `frontend/src/contracts/events.ts`
-- [ ] T015 [P] Frontend: Implementar cliente WebSocket nativo con emisión de payload mínimo y selección automática por `VITE_WS_URL` en `frontend/src/services/wsClient.ts`
+- [X] T015 [P] Frontend: Implementar cliente WebSocket nativo con emisión de payload mínimo y selección automática por `VITE_WS_URL` en `frontend/src/services/wsClient.ts`
 - [ ] T016 [P] Frontend: Implementar simulador local de servidor orientado a eventos (`unicast` / `broadcast`) activado cuando `VITE_USE_MOCK=true` o sin `VITE_WS_URL` en `frontend/src/services/mockServer.ts`
 - [ ] T017 Frontend: Implementar contexto y reductor central de estado (`session`, `room`, `board`, `errors`, `notices`, `clockOffsetMs`) en `frontend/src/state/gameStore.tsx`
 - [ ] T018 [P] Frontend: Escribir pruebas unitarias de conformidad de eventos y estado base del store en `frontend/tests/contractEvents.test.ts` y `frontend/tests/gameStore.test.ts`

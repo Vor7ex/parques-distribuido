@@ -359,9 +359,6 @@ const PUBLIC_EVENTS: ReadonlySet<ClientEventName> = new Set<PublicAuthEventName>
 const SESSION_ONLY_EVENTS: ReadonlySet<ClientEventName> =
   new Set<SessionOnlyEventName>(['auth.logout', 'stats.query']);
 
-/**
- * Construye un sobre cliente-servidor con la carga mínima exigida por el contrato.
- */
 export function buildClientEnvelope<K extends PublicAuthEventName>(
   event: K,
   payload: ClientPayloadByEvent[K],
