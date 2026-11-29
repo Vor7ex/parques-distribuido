@@ -1,12 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 -> 1.1.0
+- Version change: 1.1.0 -> 2.0.0
 - Modified principles:
-  - II. Arquitectura Cliente-Servidor Web con Hilos y Sockets -> II. Arquitectura React-Python por Eventos (Hilos, Sockets, Unicast y Broadcast)
+  - IV. Fidelidad de Reglas del Parqués de Cuatro Jugadores (redefined board topology from 96 outer / 12 Seguros text to exact 68 outer + 28 home-lane = 96 total squares, 8 Seguros, 4 Salidas, 4 jails -> Salida, and 1 shared central meta node; incorporated clarified capture, jail-exit, and 60s turn-timeout rules)
 - Updated sections:
-  - Core Principles (Principle II expanded with mandatory React frontend, minimal-payload event communication, and explicit unicast/broadcast server responses)
-  - Restricciones Arquitectónicas y Tecnológicas (IE-01 and IE-02 aligned with React and event-driven unicast/broadcast contracts)
-  - Flujo de Desarrollo, Verificación y Calidad (explicit contract classification requirement for parallel frontend/backend development)
+  - Core Principles (Principle II aligned with single active global room; Principle IV topology and rules updated; Principle VI aligned with board-action Bot interaction)
+  - Restricciones Arquitectónicas y Tecnológicas (updated Precedencia de Fuentes de Requisitos to document board topology resolution over ERS textual count of 12 Seguros)
 - Added sections: None
 - Removed sections: None
 - Follow-up TODOs: None
@@ -42,21 +41,21 @@ para navegador) (`IE-02`, `RR-01`).
 La comunicación entre frontend React y backend Python DEBE ser exclusivamente desacoplada y
 dirigida por **eventos** con la **carga mínima necesaria** por operación: el frontend emite eventos
 enviando únicamente los datos estrictamente indispensables para ejecutar la acción solicitada (por
-ejemplo, credenciales en autenticación o la intención de acción de un usuario en una sala
-específica durante la partida), mientras el servidor procesa y ejecuta la operación correspondiente.
+ejemplo, credenciales en autenticación o la intención de acción de un usuario en la sala durante la
+partida), mientras el servidor procesa y ejecuta la operación correspondiente.
 
 Toda respuesta emitida por el servidor DEBE clasificarse y enrutarse explícitamente bajo uno de dos
 patrones de entrega:
 - **Unicast**: mensajes dirigidos exclusivamente a un cliente específico, incluyendo información de
   sesión personal, errores de validación u otras respuestas privadas.
-- **Broadcast**: mensajes difundidos a los clientes de una sala o vista compartida para toda
+- **Broadcast**: mensajes difundidos a los clientes de la sala o vista compartida para toda
   actualización de estado general (como cambios del tablero, turnos, capturas o estado de sala).
 
-Cada sala DEBE operar con un mínimo de 2 y un máximo de 4 participantes (humanos o Bots) con color
-de ficha único, bloqueando el ingreso de nuevos jugadores desde el inicio de la partida hasta su
-finalización (`RF-02`, `RF-10`). La validación de cada jugada y la difusión de actualización del
-tablero a todos los clientes conectados NO DEBE superar los 500 ms en condiciones normales de red
-(`RR-02`).
+El sistema DEBE operar una única sala global activa a la vez para un mínimo de 2 y un máximo de 4
+participantes (humanos o Bots) con color de ficha único, bloqueando el ingreso de nuevos jugadores
+desde el inicio de la partida hasta su finalización (`RF-02`, `RF-10`). La validación de cada
+jugada y la difusión de actualización del tablero a todos los clientes conectados NO DEBE superar
+los 500 ms en condiciones normales de red (`RR-02`).
 
 Justificación: Cumple la concurrencia con hilos y sockets en Python, fija el stack React acordado
 por el equipo y desacopla cliente y servidor mediante contratos de eventos verificables para
@@ -82,22 +81,34 @@ operativa frente a fallos parciales de clientes.
 
 ### IV. Fidelidad de Reglas del Parqués de Cuatro Jugadores
 
-El sistema DEBE implementar exactamente el tablero de Parqués colombiano para 2 a 4 jugadores: 96
-casillas de recorrido común, 12 casillas de Seguro, 4 casillas de Salida, 4 cárceles, 4 pasillos
-de meta y 4 fichas por jugador (`1.3`, `IE-01`). NO DEBE soportar tableros de más de 4 colores
-simultáneos (`1.2`).
+El sistema DEBE modelar exactamente la topología definida para el tablero de Parqués de 2 a 4
+jugadores:
+- **Anillo externo común (`68` casillas)**: 4 cuadrantes simétricos de 17 casillas cada uno en
+  sentido antihorario (`Salida`, 6 casillas ordinarias, `Seguro` lateral, 4 casillas ordinarias,
+  `Seguro` de punta conectado al pasillo propio y 4 casillas ordinarias), sumando `4` casillas de
+  `Salida`, `8` casillas de `Seguro` y `56` casillas ordinarias.
+- **Pasillos de llegada (`28` casillas)**: 4 carriles de `7` casillas de color por jugador que
+  completan `96` casillas totales de recorrido (`68 + 28`).
+- **Nodos extremos**: `4` cárceles (una por color) conectadas directamente hacia su respectiva
+  casilla de `Salida`, y `1` casilla central común de llegada (`meta`) hacia la que convergen los
+  4 pasillos.
+- **Fichas**: `4` fichas por jugador; el sistema NO DEBE soportar tableros de más de 4 colores
+  simultáneos (`1.2`, `1.3`, `IE-01`).
 
 El motor de reglas del servidor DEBE aplicar de forma determinista y verificable: determinación del
-primer turno por mayor puntaje de dados con rotación hacia la derecha (`RF-04`); hasta 3 intentos
-iniciales con pares (presadas) para sacar fichas de la cárcel a Salida (`RF-05`); movimiento por
-suma secuencial de ambos dados en una ficha o división exacta entre dos fichas (`RF-06`); retención
-de turno solo con pares y derecho a retirar/coronar una ficha elegida al obtener 3 pares
-consecutivos en el mismo turno (`RF-07`); captura de ficha rival en casillas ordinarias con
-inmunidad en Seguro, Salida y pasillo de meta del color propio (`RF-08`); y victoria al llevar las
-4 fichas propias hasta la casilla final (meta) (`RF-10`).
+primer turno por mayor puntaje de dados con rotación hacia la derecha y límite de 60 segundos por
+turno con paso automático al vencer sin acción (`RF-04`); salida de cárcel por pares con 3 intentos
+cuando las 4 fichas están en cárcel (salen las 4 y repite turno), salida de hasta 3 cuando hay 3 en
+cárcel, y elección entre sacar las disponibles y repetir turno o sacar 1 y mover otra ficha un dado
+cuando hay 1 o 2 en cárcel (`RF-05`); movimiento por suma secuencial en una ficha o división exacta
+entre dos fichas (`RF-06`); retención de turno con pares y retiro/coronación directa al lograr 3
+pares consecutivos (`RF-07`); coexistencia libre sin bloqueos de paso, captura evaluada únicamente
+en la casilla de destino final de cada ficha movida (enviando a su cárcel las fichas rivales en
+casilla ordinaria) e inmunidad en `Seguro`, `Salida` y pasillo propio (`RF-08`); y victoria al
+llevar las 4 fichas propias a la casilla central `meta` (`RF-10`).
 
-Justificación: Garantiza que la experiencia distribuida reproduzca fielmente las reglas acordadas
-como si fuera un juego centralizado.
+Justificación: Garantiza que la representación en el servidor y el tablero visual en React compartan
+una topología única sin discrepancias entre la figura de referencia y las reglas acordadas.
 
 ### V. Desacoplamiento de Persistencia y Portabilidad
 
@@ -121,9 +132,9 @@ ERS:
 - **Recomendación de jugadas (`RF-11`)**: En cada turno, tras el lanzamiento de dados, el servidor
   DEBE analizar el estado del tablero y enviar al jugador activo una sugerencia de jugada óptima
   acompañada de su justificación textual.
-- **Jugador Bot autónomo e interactivo (`RF-12`)**: El sistema DEBE permitir incorporar Bots en
-  sala; cada Bot DEBE respetar las reglas de turno, calcular sus jugadas autónomamente en el
-  servidor e interactuar con los demás participantes durante la sesión.
+- **Jugador Bot autónomo (`RF-12`)**: El sistema DEBE permitir incorporar Bots en sala; cada Bot
+  DEBE respetar las reglas de turno, calcular sus jugadas autónomamente en el servidor e
+  interactuar en la sesión mediante sus jugadas visibles en el tablero y avisos de turno/jugada.
 - **Módulo estadístico y probabilidad de victoria (`RF-13`)**: Los usuarios autenticados DEBEN
   poder consultar el historial de sus últimas partidas, la tabla de clasificación (leaderboard) con
   más victorias y el cálculo de probabilidad de victoria para un jugador específico basado en su
@@ -152,10 +163,13 @@ por IA y documentación arquitectónica verificable.
   (`Especificación de Requisitos de Software (ERS) - Parqués Distribuido.pdf`). Ante opciones
   abiertas en el enunciado inicial (como clientes de escritorio, Unity o móvil nativo frente a
   cliente web, o Bots opcionales frente a Bots esenciales), prevalecen las decisiones cerradas en
-  la ERS (`RD-02`, `RF-12`) y la decisión del equipo de usar React, salvo enmienda formal de esta
-  constitución.
+  la ERS (`RD-02`, `RF-12`) y la decisión del equipo de usar React; respecto a la topología del
+  tablero, prevalece la distribución exacta validada por el equipo sobre `Figura 1` (`68` casillas
+  externas + `28` de pasillos = `96` de recorrido, `8` Seguros, `4` Salidas, `4` cárceles y `1`
+  `meta` central) sobre la mención textual de `12` seguros en la ERS.
 - **Interfaces Externas Obligatorias**:
-  - `IE-01` (UI Web en React): Aplicación web en React con tablero gráfico de 4 jugadores,
+  - `IE-01` (UI Web en React): Aplicación web en React con tablero gráfico de 4 jugadores (68
+    casillas externas, 8 seguros, 4 salidas, 4 cárceles, 4 pasillos de 7 casillas y meta central),
     controles de dados, nombres visibles de oponentes, panel de recomendación justificada, vista de
     estadísticas/clasificación y movimiento de fichas mediante selección o arrastre hacia la
     casilla destino.
@@ -207,7 +221,7 @@ conformidad con los entregables obligatorios de la asignatura Sistemas Distribui
 `Constitution Check` antes de iniciar diseño detallado o implementación; `/speckit-analyze` DEBE
 clasificar cualquier conflicto con principios `DEBE` o `NO DEBE` como hallazgo `CRITICAL`
 bloqueante; y toda revisión de código o entrega parcial DEBE verificar el cumplimiento de la
-autoridad del servidor, el stack React con eventos `unicast`/`broadcast`, la concurrencia segura y
-la trazabilidad de IA.
+autoridad del servidor, la topología exacta del tablero, el stack React con eventos
+`unicast`/`broadcast`, la concurrencia segura y la trazabilidad de IA.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29
+**Version**: 2.0.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29
