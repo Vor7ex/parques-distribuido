@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
 
 describe('App', () => {
-  it('renders centered PARQUÉS wordmark with 7 colorized brick letters and no filler copy', () => {
+  it('renders centered PARQUÉS wordmark and AuthPanel when unauthenticated', () => {
     render(<App />);
 
     const heading = screen.getByRole('heading', { name: /^parqués$/i });
@@ -15,5 +15,8 @@ describe('App', () => {
       'PARQUÉS',
     );
     expect(screen.getByRole('main')).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: /iniciar sesión/i }),
+    ).toBeInTheDocument();
   });
 });

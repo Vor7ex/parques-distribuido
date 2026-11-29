@@ -1,3 +1,6 @@
+import { AuthPanel } from './components/AuthPanel';
+import type { GameTransport } from './services/wsClient';
+import { GameProvider, useGameStore } from './state/gameStore';
 import styles from './App.module.css';
 
 const TITLE_LETTERS = [
@@ -10,7 +13,9 @@ const TITLE_LETTERS = [
   { id: 'letter-s', char: 'S' },
 ] as const;
 
-export function App() {
+function AppContent() {
+  const { state } = useGameStore();
+
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
@@ -22,7 +27,21 @@ export function App() {
           ))}
         </h1>
       </header>
-      <main className={styles.main} />
+      <main className={styles.main}>
+        {!state.session ? <AuthPanel /> : null}
+      </main>
     </div>
+  );
+}
+
+export interface AppProps {
+  transport?: GameTransport;
+}
+
+export function App({ transport }: AppProps) {
+  return (
+    <GameProvider transport={transport}>
+      <AppContent />
+    </GameProvider>
   );
 }
