@@ -189,6 +189,15 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       };
 
     case 'server.error':
+      if (envelope.payload.code === 'UNAUTHENTICATED') {
+        return {
+          ...initialGameState,
+          connectionStatus: state.connectionStatus,
+          registeredUsername: state.registeredUsername,
+          registrationSeq: state.registrationSeq,
+          lastError: envelope.payload,
+        };
+      }
       return {
         ...state,
         lastError: envelope.payload,

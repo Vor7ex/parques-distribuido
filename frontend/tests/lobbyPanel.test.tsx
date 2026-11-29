@@ -122,6 +122,8 @@ describe('components/LobbyPanel (T024)', () => {
 
     const joinButton = screen.getByRole('button', { name: /entrar a la sala/i });
     expect(joinButton).toBeEnabled();
+    expect(screen.queryByText(/jugador conectado/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/la mesa está libre/i)).toBeInTheDocument();
 
     await user.click(joinButton);
 
@@ -136,6 +138,7 @@ describe('components/LobbyPanel (T024)', () => {
     expect(items[0]).toHaveTextContent(/anfitrión/i);
     expect(items[0]).toHaveTextContent(/tú/i);
     expect(items[0]).toHaveTextContent(/sin color/i);
+    expect(items[0]).not.toHaveAttribute('data-color');
   });
 
   it('updates participants in real time showing colors, host badge, bot badge and connection state', () => {
@@ -183,14 +186,17 @@ describe('components/LobbyPanel (T024)', () => {
     expect(items[0]).toHaveTextContent(/ana/i);
     expect(items[0]).toHaveTextContent(/rojo/i);
     expect(items[0]).toHaveTextContent(/anfitrión/i);
+    expect(items[0]).toHaveAttribute('data-color', 'RED');
 
     expect(items[1]).toHaveTextContent(/carlos/i);
     expect(items[1]).toHaveTextContent(/azul/i);
     expect(items[1]).toHaveTextContent(/tú/i);
     expect(items[1]).not.toHaveTextContent(/anfitrión/i);
+    expect(items[1]).toHaveAttribute('data-color', 'BLUE');
 
     expect(items[2]).toHaveTextContent(/bot amarillo/i);
     expect(items[2]).toHaveTextContent(/bot/i);
+    expect(items[2]).toHaveAttribute('data-color', 'YELLOW');
   });
 
   it('sends room.select_color for free colors and disables colors taken by others', async () => {
@@ -623,5 +629,44 @@ describe('components/LobbyPanel (T024)', () => {
     expect(screen.getByRole('button', { name: /salir de la sala/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /azul/i })).toBeDisabled();
     expect(ctrl.sent).toHaveLength(0);
+  });
+
+  it('displays room host and active players before joining without duplicating current username', () => {
+    const ctrl = createControlledTransport();
+
+    render(
+      <GameProvider transport={ctrl.transport}>
+        <LobbyPanel />
+      </GameProvider>,
+    );
+
+    authenticateClient(ctrl, 'u-2', 'vortex');
+    emitRoomState(
+      ctrl,
+      [
+        {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          is_bot: false,
+          color: 'GREEN',
+          connection_status: 'CONNECTED',
+        },
+        {
+          participant_id: 'bot-1',
+          display_name: 'Bot Rojo',
+          is_bot: true,
+          color: 'RED',
+          connection_status: 'CONNECTED',
+        },
+      ],
+      'u-1',
+    );
+
+    expect(screen.queryByText(/jugador conectado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/vortex/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/anfitrión/i)).toBeInTheDocument();
+    expect(screen.getByText(/ana/i)).toBeInTheDocument();
+    expect(screen.getByText(/bot rojo/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/disponible/i)).toHaveLength(2);
   });
 });

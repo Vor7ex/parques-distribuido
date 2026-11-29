@@ -900,4 +900,122 @@ describe('state/gameStore (T017–T018)', () => {
     expect(state.connectionStatus).toBe('connected');
     expect(state.match.tokens).toHaveLength(8);
   });
+
+  it('automatically sends auth.login after auth.registered succeeds and cancels auto-login on error', () => {
+    const fake = createFakeTransport();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(GameProvider, { transport: fake.transport, children });
+
+    const { result } = renderHook(() => useGameStore(), { wrapper });
+
+    act(() => {
+      result.current.sendEvent('auth.register', {
+        username: 'lucia',
+        password: 'clave_segura',
+      });
+    });
+
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0].event).toBe('auth.register');
+
+    act(() => {
+      fake.emit({
+        event: 'auth.registered',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: { user_id: 'u-1', username: 'lucia' },
+      });
+    });
+
+    expect(fake.sent).toHaveLength(2);
+    expect(fake.sent[1]).toMatchObject({
+      event: 'auth.login',
+      payload: {
+        username: 'lucia',
+        password: 'clave_segura',
+      },
+    });
+
+    act(() => {
+      result.current.sendEvent('auth.register', {
+        username: 'lucia',
+        password: 'otra_clave',
+      });
+    });
+
+    act(() => {
+      fake.emit({
+        event: 'server.error',
+        delivery: 'unicast',
+        timestamp_ms: 200,
+        payload: {
+          code: 'USERNAME_TAKEN',
+          message: 'Ese nombre de usuario ya está en uso.',
+          related_event: 'auth.register',
+        },
+      });
+      fake.emit({
+        event: 'auth.registered',
+        delivery: 'unicast',
+        timestamp_ms: 210,
+        payload: { user_id: 'u-2', username: 'lucia' },
+      });
+    });
+
+    expect(fake.sent).toHaveLength(3);
+  });
+
+  it('clears active session and room state on UNAUTHENTICATED server error', () => {
+    let state = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: { session_token: 'tok-1', user_id: 'u-1', username: 'ana' },
+      },
+    });
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'room.state_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          status: 'WAITING',
+          locked: false,
+          host_user_id: 'u-1',
+          participants: [
+            {
+              participant_id: 'u-1',
+              display_name: 'ana',
+              is_bot: false,
+              color: 'RED',
+              connection_status: 'CONNECTED',
+            },
+          ],
+        },
+      },
+    });
+
+    const expired = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'server.error',
+        delivery: 'unicast',
+        timestamp_ms: 120,
+        payload: {
+          code: 'UNAUTHENTICATED',
+          message: 'Sesión inválida o expirada.',
+          related_event: 'room.select_color',
+        },
+      },
+    });
+
+    expect(expired.session).toBeNull();
+    expect(expired.room.participants).toHaveLength(0);
+    expect(expired.room.hostUserId).toBeNull();
+    expect(expired.lastError?.code).toBe('UNAUTHENTICATED');
+  });
 });

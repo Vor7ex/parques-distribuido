@@ -24,6 +24,44 @@ export interface MockServerOptions {
   rollDice?: () => [DieValue, DieValue];
 }
 
+export interface MockServerSnapshot {
+  idCounter: number;
+  users: [string, StoredUser][];
+  sessions: [string, StoredSession][];
+  room: Omit<RoomState, 'syncPendingUserIds'> & {
+    syncPendingUserIds: string[];
+  };
+}
+
+export interface MockServerEngine extends GameTransport {
+  getSnapshot(): MockServerSnapshot;
+  restoreSnapshot(snapshot: MockServerSnapshot): void;
+  resetRoom(): void;
+  getRoomStateEnvelope(requestId?: string | null): ServerToClientEnvelope;
+}
+
+function createEmptyRoomState(): RoomState {
+  return {
+    status: 'WAITING',
+    hostUserId: null,
+    participants: [],
+    turnOrder: [],
+    activeTurnIndex: 0,
+    turnPhase: 'WAIT_INITIAL_ROLL',
+    turnDeadlineMs: null,
+    pendingDice: null,
+    consecutivePairs: 0,
+    jailAttemptsLeft: 3,
+    matchId: null,
+    startedAtMs: null,
+    syncId: null,
+    syncPendingUserIds: new Set<string>(),
+    initialRolls: {},
+    tieBreakRound: 0,
+    pendingInitialIds: [],
+  };
+}
+
 interface StoredUser {
   userId: string;
   username: string;
@@ -172,9 +210,9 @@ function isSafeNode(nodeId: NodeId): boolean {
   );
 }
 
-export function createMockServer(
+export function createMockEngine(
   options: MockServerOptions = {},
-): GameTransport {
+): MockServerEngine {
   const now = options.now ?? (() => Date.now());
   const rollDice = options.rollDice ?? defaultRollDice;
 
@@ -185,25 +223,7 @@ export function createMockServer(
   const messageListeners = new Set<(message: ServerToClientEnvelope) => void>();
   const statusListeners = new Set<(status: ConnectionStatus) => void>();
 
-  const room: RoomState = {
-    status: 'WAITING',
-    hostUserId: null,
-    participants: [],
-    turnOrder: [],
-    activeTurnIndex: 0,
-    turnPhase: 'WAIT_INITIAL_ROLL',
-    turnDeadlineMs: null,
-    pendingDice: null,
-    consecutivePairs: 0,
-    jailAttemptsLeft: 3,
-    matchId: null,
-    startedAtMs: null,
-    syncId: null,
-    syncPendingUserIds: new Set<string>(),
-    initialRolls: {},
-    tieBreakRound: 0,
-    pendingInitialIds: [],
-  };
+  const room: RoomState = createEmptyRoomState();
 
   const nextId = (prefix: string): string => {
     const id = `${prefix}-${idCounter}`;
@@ -263,20 +283,24 @@ export function createMockServer(
         })),
       );
 
+  const getRoomStateEnvelope = (
+    requestId?: string | null,
+  ): ServerToClientEnvelope => ({
+    event: 'room.state_updated',
+    delivery: 'broadcast',
+    timestamp_ms: now(),
+    room_id: 'global',
+    request_id: requestId ?? null,
+    payload: {
+      status: room.status,
+      locked: room.status !== 'WAITING',
+      host_user_id: room.hostUserId,
+      participants: room.participants.map(toParticipantInfo),
+    },
+  });
+
   const emitRoomState = (requestId?: string | null): void => {
-    emit({
-      event: 'room.state_updated',
-      delivery: 'broadcast',
-      timestamp_ms: now(),
-      room_id: 'global',
-      request_id: requestId ?? null,
-      payload: {
-        status: room.status,
-        locked: room.status !== 'WAITING',
-        host_user_id: room.hostUserId,
-        participants: room.participants.map(toParticipantInfo),
-      },
-    });
+    emit(getRoomStateEnvelope(requestId));
   };
 
   const resolveSession = (
@@ -1786,6 +1810,41 @@ export function createMockServer(
     handleMatch(envelope, session);
   };
 
+  const getSnapshot = (): MockServerSnapshot => {
+    const { syncPendingUserIds, ...restRoom } = room;
+    return JSON.parse(
+      JSON.stringify({
+        idCounter,
+        users: Array.from(users.entries()),
+        sessions: Array.from(sessions.entries()),
+        room: {
+          ...restRoom,
+          syncPendingUserIds: Array.from(syncPendingUserIds),
+        },
+      }),
+    ) as MockServerSnapshot;
+  };
+
+  const restoreSnapshot = (snapshot: MockServerSnapshot): void => {
+    const cloned = JSON.parse(JSON.stringify(snapshot)) as MockServerSnapshot;
+    idCounter = cloned.idCounter;
+    users.clear();
+    for (const [key, value] of cloned.users) {
+      users.set(key, value);
+    }
+    sessions.clear();
+    for (const [key, value] of cloned.sessions) {
+      sessions.set(key, value);
+    }
+    const { syncPendingUserIds, ...restRoom } = cloned.room;
+    Object.assign(room, restRoom);
+    room.syncPendingUserIds = new Set(syncPendingUserIds);
+  };
+
+  const resetRoom = (): void => {
+    Object.assign(room, createEmptyRoomState());
+  };
+
   return {
     mode: 'mock',
     connect: () => {
@@ -1809,5 +1868,15 @@ export function createMockServer(
         statusListeners.delete(listener);
       };
     },
+    getSnapshot,
+    restoreSnapshot,
+    resetRoom,
+    getRoomStateEnvelope,
   };
+}
+
+export function createMockServer(
+  options: MockServerOptions = {},
+): GameTransport {
+  return createMockEngine(options);
 }

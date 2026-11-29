@@ -1,4 +1,5 @@
 import { AuthPanel } from './components/AuthPanel';
+import { LobbyPanel } from './components/LobbyPanel';
 import type { GameTransport } from './services/wsClient';
 import { GameProvider, useGameStore } from './state/gameStore';
 import styles from './App.module.css';
@@ -13,8 +14,39 @@ const TITLE_LETTERS = [
   { id: 'letter-s', char: 'S' },
 ] as const;
 
+interface SessionBarProps {
+  username: string;
+  isConnected: boolean;
+  onLogout: () => void;
+}
+
+function SessionBar({ username, isConnected, onLogout }: SessionBarProps) {
+  return (
+    <div className={`tactile-card ${styles.sessionBar}`}>
+      <div className={styles.sessionIdentity}>
+        <span
+          className={`tactile-dot ${
+            isConnected ? 'tactile-dot--success' : 'tactile-dot--warning'
+          }`}
+          aria-hidden="true"
+        />
+        <span className={styles.sessionName}>{username}</span>
+      </div>
+      <button
+        type="button"
+        disabled={!isConnected}
+        className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
+        onClick={onLogout}
+      >
+        Cerrar sesión
+      </button>
+    </div>
+  );
+}
+
 function AppContent() {
-  const { state } = useGameStore();
+  const { state, sendEvent } = useGameStore();
+  const isConnected = state.connectionStatus === 'connected';
 
   return (
     <div className={styles.shell}>
@@ -28,7 +60,18 @@ function AppContent() {
         </h1>
       </header>
       <main className={styles.main}>
-        {!state.session ? <AuthPanel /> : null}
+        {!state.session ? (
+          <AuthPanel />
+        ) : (
+          <>
+            <SessionBar
+              username={state.session.username}
+              isConnected={isConnected}
+              onLogout={() => sendEvent('auth.logout', {})}
+            />
+            <LobbyPanel />
+          </>
+        )}
       </main>
     </div>
   );

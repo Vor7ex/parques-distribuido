@@ -3,6 +3,7 @@ import type {
   ServerToClientEnvelope,
 } from '../contracts/events';
 import { createMockServer } from './mockServer';
+import { createSharedMockTransport } from './sharedMockTransport';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -30,6 +31,21 @@ export interface CreateGameTransportOptions {
   env?: TransportEnv;
   createMock?: () => GameTransport;
   WebSocketCtor?: typeof WebSocket;
+  sharedTabs?: boolean;
+}
+
+function shouldUseSharedMock(explicit?: boolean): boolean {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  const isVitest =
+    typeof import.meta.env === 'object' && import.meta.env.MODE === 'test';
+  return (
+    !isVitest &&
+    typeof BroadcastChannel === 'function' &&
+    typeof window !== 'undefined' &&
+    typeof window.localStorage !== 'undefined'
+  );
 }
 
 export function resolveTransportMode(
@@ -202,7 +218,12 @@ export function createGameTransport(
   const mode = resolveTransportMode(env);
 
   if (mode === 'mock') {
-    return options.createMock ? options.createMock() : createMockServer();
+    if (options.createMock) {
+      return options.createMock();
+    }
+    return shouldUseSharedMock(options.sharedTabs)
+      ? createSharedMockTransport()
+      : createMockServer();
   }
 
   const url = env.VITE_WS_URL?.trim();

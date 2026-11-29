@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useGameStore } from '../state/gameStore';
+import { ConnectionAlerts } from './ConnectionAlerts';
 import styles from './AuthPanel.module.css';
 
 type AuthMode = 'login' | 'register';
@@ -94,41 +95,6 @@ function EyeIcon({ revealed }: { revealed: boolean }) {
   );
 }
 
-interface AuthAlertsProps {
-  isConnected: boolean;
-  registeredUsername: string | null;
-  serverErrorMessage: string | null;
-}
-
-function AuthAlerts({
-  isConnected,
-  registeredUsername,
-  serverErrorMessage,
-}: AuthAlertsProps) {
-  return (
-    <>
-      {!isConnected && (
-        <div className="tactile-alert tactile-alert--warning">
-          <span className="tactile-dot tactile-dot--warning" aria-hidden="true" />
-          <span>Sin conexión con la mesa de juego.</span>
-        </div>
-      )}
-      {registeredUsername && (
-        <div className="tactile-alert tactile-alert--success">
-          <span className="tactile-dot tactile-dot--success" aria-hidden="true" />
-          <span>Cuenta creada para {registeredUsername}. Inicia sesión.</span>
-        </div>
-      )}
-      {serverErrorMessage && (
-        <div role="alert" className="tactile-alert tactile-alert--danger">
-          <span className="tactile-dot tactile-dot--danger" aria-hidden="true" />
-          <span>{serverErrorMessage}</span>
-        </div>
-      )}
-    </>
-  );
-}
-
 interface AuthFieldProps {
   id: string;
   label: string;
@@ -207,32 +173,22 @@ function AuthField({
 
 export function AuthPanel() {
   const { state, sendEvent, clearError } = useGameStore();
-  const regSeq = state.registrationSeq ?? 0;
   const [mode, setMode] = useState<AuthMode>('login');
   const [forms, setForms] = useState<Record<AuthMode, ModeFormState>>({
     login: createEmptyModeState(),
     register: createEmptyModeState(),
   });
-  const [formEpochs, setFormEpochs] = useState<Record<AuthMode, number>>({
-    login: regSeq,
-    register: regSeq,
-  });
-  const [seenRegistrationSeq, setSeenRegistrationSeq] = useState(regSeq);
 
-  const isJustRegistered = regSeq > (seenRegistrationSeq ?? 0);
-  const activeMode: AuthMode = isJustRegistered ? 'login' : mode;
-  const getModeForm = (target: AuthMode): ModeFormState =>
-    formEpochs[target] === regSeq ? forms[target] : createEmptyModeState();
-  const activeForm = getModeForm(activeMode);
+  const activeForm = forms[mode];
   const isConnected = state.connectionStatus === 'connected';
   const usernameError = activeForm.touchedUsername
-    ? validateUsername(activeForm.username, activeMode)
+    ? validateUsername(activeForm.username, mode)
     : null;
   const passwordError = activeForm.touchedPassword
-    ? validatePassword(activeForm.password, activeMode)
+    ? validatePassword(activeForm.password, mode)
     : null;
   const confirmError =
-    activeMode === 'register' && activeForm.touchedConfirm
+    mode === 'register' && activeForm.touchedConfirm
       ? validateConfirmPassword(activeForm.password, activeForm.confirmPassword)
       : null;
 
@@ -243,27 +199,21 @@ export function AuthPanel() {
   };
 
   const updateActiveForm = (patch: Partial<ModeFormState>): void => {
-    const base = getModeForm(activeMode);
     setForms((prev) => ({
       ...prev,
-      [activeMode]: { ...base, ...patch },
+      [mode]: { ...prev[mode], ...patch },
     }));
-    if (formEpochs[activeMode] !== regSeq) {
-      setFormEpochs((prev) => ({ ...prev, [activeMode]: regSeq }));
-    }
   };
 
   const switchMode = (nextMode: AuthMode): void => {
-    if (nextMode === activeMode && !isJustRegistered) {
+    if (nextMode === mode) {
       return;
     }
     setMode(nextMode);
-    setSeenRegistrationSeq(regSeq);
-    setFormEpochs({ login: regSeq, register: regSeq });
-    setForms({
-      login: clearFormErrors(getModeForm('login')),
-      register: clearFormErrors(getModeForm('register')),
-    });
+    setForms((prev) => ({
+      login: clearFormErrors(prev.login),
+      register: clearFormErrors(prev.register),
+    }));
     resetFeedback();
   };
 
@@ -273,12 +223,12 @@ export function AuthPanel() {
       touchedPassword: true,
       touchedConfirm: true,
     });
-    if (!isConnected || hasValidationErrors(activeMode, activeForm)) {
+    if (!isConnected || hasValidationErrors(mode, activeForm)) {
       return;
     }
 
     const trimmedUsername = activeForm.username.trim();
-    if (activeMode === 'register') {
+    if (mode === 'register') {
       sendEvent('auth.register', {
         username: trimmedUsername,
         password: activeForm.password,
@@ -286,10 +236,6 @@ export function AuthPanel() {
       return;
     }
 
-    if (isJustRegistered) {
-      setMode('login');
-      setSeenRegistrationSeq(regSeq);
-    }
     sendEvent('auth.login', {
       username: trimmedUsername,
       password: activeForm.password,
@@ -305,7 +251,7 @@ export function AuthPanel() {
         <button
           type="button"
           role="tab"
-          aria-selected={activeMode === 'login'}
+          aria-selected={mode === 'login'}
           className={styles.tab}
           onClick={() => switchMode('login')}
         >
@@ -314,7 +260,7 @@ export function AuthPanel() {
         <button
           type="button"
           role="tab"
-          aria-selected={activeMode === 'register'}
+          aria-selected={mode === 'register'}
           className={styles.tab}
           onClick={() => switchMode('register')}
         >
@@ -322,9 +268,8 @@ export function AuthPanel() {
         </button>
       </div>
 
-      <AuthAlerts
+      <ConnectionAlerts
         isConnected={isConnected}
-        registeredUsername={isJustRegistered ? state.registeredUsername : null}
         serverErrorMessage={state.lastError?.message ?? null}
       />
 
@@ -334,7 +279,7 @@ export function AuthPanel() {
         noValidate
       >
         <AuthField
-          id={`auth-username-${activeMode}`}
+          id={`auth-username-${mode}`}
           label="Usuario"
           type="text"
           autoComplete="username"
@@ -349,11 +294,11 @@ export function AuthPanel() {
         />
 
         <AuthField
-          key={`auth-password-${activeMode}`}
-          id={`auth-password-${activeMode}`}
+          key={`auth-password-${mode}`}
+          id={`auth-password-${mode}`}
           label="Contraseña"
           type="password"
-          autoComplete={activeMode === 'login' ? 'current-password' : 'new-password'}
+          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
           value={activeForm.password}
           error={passwordError}
           onChange={(value) => {
@@ -364,7 +309,7 @@ export function AuthPanel() {
           onEnter={submitCredentials}
         />
 
-        {activeMode === 'register' && (
+        {mode === 'register' && (
           <AuthField
             id="auth-confirm-password"
             label="Confirmar contraseña"
@@ -387,7 +332,7 @@ export function AuthPanel() {
           className={`tactile-btn tactile-btn--primary ${styles.submit}`}
           onClick={submitCredentials}
         >
-          {activeMode === 'login' ? 'Entrar' : 'Crear cuenta'}
+          {mode === 'login' ? 'Entrar' : 'Crear cuenta'}
         </button>
       </form>
     </section>

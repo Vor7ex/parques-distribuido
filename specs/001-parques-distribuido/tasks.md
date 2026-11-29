@@ -92,8 +92,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
 - [X] T023 [P] [US1] Frontend: Construir componente de registro e inicio de sesión con manejo de errores `unicast` en `frontend/src/components/AuthPanel.tsx`
-- [ ] T024 [P] [US1] Frontend: Construir sala de espera única con listado en tiempo real de participantes, insignia de anfitrión, selector de color único y botón "Iniciar partida" en `frontend/src/components/LobbyPanel.tsx`
-- [ ] T025 [US1] Frontend: Conectar `AuthPanel` y `LobbyPanel` en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
+- [X] T024 [P] [US1] Frontend: Construir sala de espera única con listado en tiempo real de participantes, insignia de anfitrión, selector de color único y botón "Iniciar partida" en `frontend/src/components/LobbyPanel.tsx`
+- [X] T025 [US1] Frontend: Conectar `AuthPanel` y `LobbyPanel` en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
 
 **Checkpoint**: User Story 1 (MVP de acceso y sala) funcional y verificable de forma independiente.
 

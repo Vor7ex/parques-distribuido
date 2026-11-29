@@ -7,8 +7,13 @@ import type {
 } from '../src/contracts/events';
 import { createMockServer } from '../src/services/mockServer';
 import type { ConnectionStatus, GameTransport } from '../src/services/wsClient';
-import { GameProvider } from '../src/state/gameStore';
+import { GameProvider, useGameStore } from '../src/state/gameStore';
 import { AuthPanel } from '../src/components/AuthPanel';
+
+function SessionProbe() {
+  const { state } = useGameStore();
+  return <output data-testid="session-user">{state.session?.username ?? ''}</output>;
+}
 
 function createControlledTransport(initialStatus: ConnectionStatus = 'connected') {
   let messageListener: ((msg: ServerToClientEnvelope) => void) | null = null;
@@ -270,22 +275,20 @@ describe('components/AuthPanel (T023)', () => {
     });
   });
 
-  it('submits auth.register only when confirm password matches and transitions to login', async () => {
+  it('submits auth.register only when confirm password matches and logs in automatically without success banner', async () => {
     const user = userEvent.setup();
     const mock = createMockServer();
 
     render(
       <GameProvider transport={mock}>
         <AuthPanel />
+        <SessionProbe />
       </GameProvider>,
     );
 
     expect(
       screen.queryByLabelText(/^confirmar contraseña$/i),
     ).not.toBeInTheDocument();
-
-    await user.type(screen.getByLabelText(/usuario/i), 'previo');
-    await user.type(screen.getByLabelText(/^contraseña$/i), 'clavevieja');
 
     await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
     await user.type(screen.getByLabelText(/usuario/i), 'carlos_1');
@@ -299,9 +302,7 @@ describe('components/AuthPanel (T023)', () => {
     expect(screen.getByText(/las contraseñas no coinciden/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
-    expect(
-      screen.getByRole('tab', { name: /crear cuenta/i, selected: true }),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('session-user')).toHaveTextContent('');
 
     await user.clear(confirmInput);
     await user.type(confirmInput, 'secreto123');
@@ -309,30 +310,8 @@ describe('components/AuthPanel (T023)', () => {
 
     await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
 
-    expect(
-      screen.getByRole('tab', { name: /iniciar sesión/i, selected: true }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
-    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
-    expect(screen.getByText(/cuenta creada para carlos_1/i)).toBeInTheDocument();
-
-    await user.type(screen.getByLabelText(/usuario/i), 'carlos_1');
-    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
-
-    await user.type(screen.getByLabelText(/^contraseña$/i), 'otra');
-    await user.click(screen.getByRole('button', { name: /^entrar$/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      /usuario o contraseña incorrectos/i,
-    );
-
-    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
-    expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
-    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
-    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveValue('');
-    expect(screen.getByLabelText(/usuario/i)).toHaveAttribute(
-      'aria-invalid',
-      'false',
-    );
+    expect(screen.getByTestId('session-user')).toHaveTextContent('carlos_1');
+    expect(screen.queryByText(/cuenta creada para/i)).not.toBeInTheDocument();
   });
 
   it('displays unicast server errors keeping username and clears them when typing', async () => {

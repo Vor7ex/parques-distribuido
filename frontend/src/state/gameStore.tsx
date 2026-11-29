@@ -86,6 +86,9 @@ export function GameProvider({ children, transport }: GameProviderProps) {
 
   const [state, dispatch] = useReducer(gameReducer, initialGameState);
   const sessionTokenRef = useRef<string | null>(null);
+  const pendingRegisterRef = useRef<{ username: string; password: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     sessionTokenRef.current = state.session?.sessionToken ?? null;
@@ -99,11 +102,31 @@ export function GameProvider({ children, transport }: GameProviderProps) {
     const unsubscribeMessages = activeTransport.subscribe((envelope) => {
       if (envelope.event === 'auth.authenticated') {
         sessionTokenRef.current = envelope.payload.session_token;
+        pendingRegisterRef.current = null;
       } else if (envelope.event === 'auth.logged_out') {
         sessionTokenRef.current = null;
+        pendingRegisterRef.current = null;
+      } else if (envelope.event === 'server.error') {
+        if (envelope.payload.code === 'UNAUTHENTICATED') {
+          sessionTokenRef.current = null;
+          pendingRegisterRef.current = null;
+        } else if (envelope.payload.related_event === 'auth.register') {
+          pendingRegisterRef.current = null;
+        }
       }
 
       dispatch({ type: 'SERVER_EVENT', envelope });
+
+      if (
+        envelope.event === 'auth.registered' &&
+        pendingRegisterRef.current &&
+        pendingRegisterRef.current.username.toLowerCase() ===
+          envelope.payload.username.toLowerCase()
+      ) {
+        const credentials = pendingRegisterRef.current;
+        pendingRegisterRef.current = null;
+        activeTransport.send(buildClientEnvelope('auth.login', credentials));
+      }
 
       if (envelope.event === 'time.sync_request' && sessionTokenRef.current) {
         activeTransport.send(
@@ -134,6 +157,15 @@ export function GameProvider({ children, transport }: GameProviderProps) {
       payload: ClientPayloadByEvent[K],
     ): void => {
       dispatch({ type: 'CLEAR_ERROR' });
+      if (event === 'auth.register') {
+        const registerPayload = payload as ClientPayloadByEvent['auth.register'];
+        pendingRegisterRef.current = {
+          username: registerPayload.username,
+          password: registerPayload.password,
+        };
+      } else if (event === 'auth.login' || event === 'auth.logout') {
+        pendingRegisterRef.current = null;
+      }
       const envelope = createEnvelopeForState(
         event,
         payload,
