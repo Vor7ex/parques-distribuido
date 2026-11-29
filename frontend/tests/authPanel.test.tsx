@@ -84,12 +84,18 @@ describe('components/AuthPanel (T023)', () => {
       /usuario o contraseña incorrectos/i,
     );
 
+    await user.type(screen.getByLabelText(/usuario/i), 'ana');
     await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
 
     expect(
       screen.getByRole('tab', { name: /crear cuenta/i, selected: true }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
+
+    await user.type(screen.getByLabelText(/usuario/i), 'carlos_2');
+    await user.click(screen.getByRole('tab', { name: /iniciar sesión/i }));
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('ana');
   });
 
   it('validates username and password onBlur and clears inline error once fixed', async () => {
@@ -103,7 +109,7 @@ describe('components/AuthPanel (T023)', () => {
     );
 
     const usernameInput = screen.getByLabelText(/usuario/i);
-    const passwordInput = screen.getByLabelText(/contraseña/i);
+    const passwordInput = screen.getByLabelText(/^contraseña$/i);
 
     await user.type(usernameInput, 'ana maria');
     await user.tab();
@@ -132,6 +138,28 @@ describe('components/AuthPanel (T023)', () => {
     expect(ctrl.sent).toHaveLength(0);
   });
 
+  it('blocks native browser form submission when pressing Enter on invalid inputs', async () => {
+    const user = userEvent.setup();
+    const ctrl = createControlledTransport();
+    const onNativeSubmit = vi.fn();
+
+    render(
+      <div onSubmit={onNativeSubmit}>
+        <GameProvider transport={ctrl.transport}>
+          <AuthPanel />
+        </GameProvider>
+      </div>,
+    );
+
+    await user.type(screen.getByLabelText(/usuario/i), 'ab');
+    await user.type(screen.getByLabelText(/^contraseña$/i), '123{Enter}');
+
+    expect(onNativeSubmit).not.toHaveBeenCalled();
+    expect(ctrl.sent).toHaveLength(0);
+    expect(screen.getByText(/entre 3 y 24 caracteres/i)).toBeInTheDocument();
+    expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
+  });
+
   it('submits auth.login trimming username outer spaces while preserving spaces inside password', async () => {
     const user = userEvent.setup();
     const ctrl = createControlledTransport();
@@ -146,11 +174,12 @@ describe('components/AuthPanel (T023)', () => {
     );
 
     const usernameInput = screen.getByLabelText(/usuario/i);
-    const passwordInput = screen.getByLabelText(/contraseña/i);
+    const passwordInput = screen.getByLabelText(/^contraseña$/i);
 
     await user.type(usernameInput, '  ana  ');
     await user.type(passwordInput, 'clave con espacios{Enter}');
 
+    expect(onNativeSubmit).not.toHaveBeenCalled();
     expect(ctrl.sent).toHaveLength(1);
     expect(ctrl.sent[0]).toEqual({
       event: 'auth.login',
@@ -159,10 +188,9 @@ describe('components/AuthPanel (T023)', () => {
         password: 'clave con espacios',
       },
     });
-    expect(onNativeSubmit.mock.calls[0][0].defaultPrevented).toBe(true);
   });
 
-  it('submits auth.register and transitions to login with prefilled username and cleared password', async () => {
+  it('submits auth.register only when confirm password matches and transitions to login', async () => {
     const user = userEvent.setup();
     const mock = createMockServer();
 
@@ -172,16 +200,37 @@ describe('components/AuthPanel (T023)', () => {
       </GameProvider>,
     );
 
+    expect(
+      screen.queryByLabelText(/^confirmar contraseña$/i),
+    ).not.toBeInTheDocument();
+
     await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
     await user.type(screen.getByLabelText(/usuario/i), 'carlos_1');
-    await user.type(screen.getByLabelText(/contraseña/i), 'secreto123');
+    await user.type(screen.getByLabelText(/^contraseña$/i), 'secreto123');
+
+    const confirmInput = screen.getByLabelText(/^confirmar contraseña$/i);
+    await user.type(confirmInput, 'distinta');
+    await user.tab();
+
+    expect(confirmInput).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(/las contraseñas no coinciden/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
+    expect(
+      screen.getByRole('tab', { name: /crear cuenta/i, selected: true }),
+    ).toBeInTheDocument();
+
+    await user.clear(confirmInput);
+    await user.type(confirmInput, 'secreto123');
+    expect(confirmInput).toHaveAttribute('aria-invalid', 'false');
+
     await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
 
     expect(
       screen.getByRole('tab', { name: /iniciar sesión/i, selected: true }),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText(/usuario/i)).toHaveValue('carlos_1');
-    expect(screen.getByLabelText(/contraseña/i)).toHaveValue('');
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
     expect(screen.getByText(/cuenta creada para carlos_1/i)).toBeInTheDocument();
   });
 
@@ -196,7 +245,7 @@ describe('components/AuthPanel (T023)', () => {
     );
 
     const usernameInput = screen.getByLabelText(/usuario/i);
-    const passwordInput = screen.getByLabelText(/contraseña/i);
+    const passwordInput = screen.getByLabelText(/^contraseña$/i);
 
     await user.type(usernameInput, 'ana');
     await user.type(passwordInput, 'wrongpass');
@@ -235,11 +284,55 @@ describe('components/AuthPanel (T023)', () => {
     );
 
     await user.type(screen.getByLabelText(/usuario/i), 'ana');
-    await user.type(screen.getByLabelText(/contraseña/i), 'secreto123');
+    await user.type(screen.getByLabelText(/^contraseña$/i), 'secreto123');
 
     const submitButton = screen.getByRole('button', { name: /entrar/i });
     expect(submitButton).toBeDisabled();
     expect(screen.getByText(/sin conexión/i)).toBeInTheDocument();
     expect(ctrl.sent).toHaveLength(0);
+  });
+
+  it('toggles password visibility with an eye button and resets visibility on tab switch', async () => {
+    const user = userEvent.setup();
+    const ctrl = createControlledTransport();
+
+    render(
+      <GameProvider transport={ctrl.transport}>
+        <AuthPanel />
+      </GameProvider>,
+    );
+
+    const loginPassword = screen.getByLabelText(/^contraseña$/i);
+    expect(loginPassword).toHaveAttribute('type', 'password');
+
+    const toggleLogin = screen.getByRole('button', {
+      name: /^mostrar contraseña$/i,
+    });
+    expect(toggleLogin).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(toggleLogin);
+    expect(loginPassword).toHaveAttribute('type', 'text');
+    const hideLogin = screen.getByRole('button', {
+      name: /^ocultar contraseña$/i,
+    });
+    expect(hideLogin).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+    const regPassword = screen.getByLabelText(/^contraseña$/i);
+    const regConfirm = screen.getByLabelText(/^confirmar contraseña$/i);
+    expect(regPassword).toHaveAttribute('type', 'password');
+    expect(regConfirm).toHaveAttribute('type', 'password');
+
+    await user.click(
+      screen.getByRole('button', { name: /^mostrar confirmar contraseña$/i }),
+    );
+    expect(regConfirm).toHaveAttribute('type', 'text');
+    expect(regPassword).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('tab', { name: /iniciar sesión/i }));
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute(
+      'type',
+      'password',
+    );
   });
 });
