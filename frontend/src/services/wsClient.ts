@@ -2,6 +2,7 @@ import type {
   ClientToServerEnvelope,
   ServerToClientEnvelope,
 } from '../contracts/events';
+import { createMockServer } from './mockServer';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -201,12 +202,7 @@ export function createGameTransport(
   const mode = resolveTransportMode(env);
 
   if (mode === 'mock') {
-    if (!options.createMock) {
-      throw new Error(
-        'Transporte mock requiere un proveedor createMock configurado.',
-      );
-    }
-    return options.createMock();
+    return options.createMock ? options.createMock() : createMockServer();
   }
 
   const url = env.VITE_WS_URL?.trim();

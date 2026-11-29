@@ -1,0 +1,1604 @@
+import type {
+  ActionKind,
+  CaptureRecord,
+  ClientToServerEnvelope,
+  DieValue,
+  ErrorCode,
+  LeaderboardEntry,
+  MovedTokenRecord,
+  NodeId,
+  ParticipantInfo,
+  PersonalMatchHistoryEntry,
+  PlannedStep,
+  PlayerColor,
+  RoomStatus,
+  ServerToClientEnvelope,
+  TokenId,
+  TokenSnapshot,
+  TurnPhase,
+} from '../contracts/events';
+import type { ConnectionStatus, GameTransport } from './wsClient';
+
+export interface MockServerOptions {
+  now?: () => number;
+  rollDice?: () => [DieValue, DieValue];
+}
+
+interface StoredUser {
+  userId: string;
+  username: string;
+  password: string;
+  matchesPlayed: number;
+  matchesWon: number;
+  history: PersonalMatchHistoryEntry[];
+}
+
+interface StoredSession {
+  sessionToken: string;
+  userId: string;
+  username: string;
+}
+
+interface MockToken {
+  tokenId: TokenId;
+  color: PlayerColor;
+  nodeId: NodeId;
+  stepsFromSalida: number;
+}
+
+interface MockParticipant {
+  participantId: string;
+  displayName: string;
+  isBot: boolean;
+  color: PlayerColor | null;
+  connectionStatus: 'CONNECTED' | 'DISCONNECTED';
+  tokens: MockToken[];
+  capturesMade: number;
+}
+
+interface RoomState {
+  status: RoomStatus;
+  hostUserId: string | null;
+  participants: MockParticipant[];
+  turnOrder: string[];
+  activeTurnIndex: number;
+  turnPhase: TurnPhase;
+  turnDeadlineMs: number | null;
+  pendingDice: [DieValue, DieValue] | null;
+  consecutivePairs: number;
+  jailAttemptsLeft: number;
+  matchId: string | null;
+  startedAtMs: number | null;
+  syncId: string | null;
+  syncPendingUserIds: Set<string>;
+  initialRolls: Record<string, number>;
+  tieBreakRound: number;
+  pendingInitialIds: string[];
+}
+
+const COLOR_ORDER: readonly PlayerColor[] = ['RED', 'YELLOW', 'BLUE', 'GREEN'];
+
+const SALIDA_NODE: Record<PlayerColor, NodeId> = {
+  RED: 'TRACK_00',
+  YELLOW: 'TRACK_17',
+  BLUE: 'TRACK_34',
+  GREEN: 'TRACK_51',
+};
+
+const HOME_ENTRY_NODE: Record<PlayerColor, NodeId> = {
+  RED: 'TRACK_63',
+  YELLOW: 'TRACK_12',
+  BLUE: 'TRACK_29',
+  GREEN: 'TRACK_46',
+};
+
+const BOT_LABELS: Record<PlayerColor, string> = {
+  RED: 'Bot Rojo',
+  YELLOW: 'Bot Amarillo',
+  BLUE: 'Bot Azul',
+  GREEN: 'Bot Verde',
+};
+
+const SAFE_TRACK_NODES: ReadonlySet<NodeId> = new Set<NodeId>([
+  'TRACK_00',
+  'TRACK_07',
+  'TRACK_12',
+  'TRACK_17',
+  'TRACK_24',
+  'TRACK_29',
+  'TRACK_34',
+  'TRACK_41',
+  'TRACK_46',
+  'TRACK_51',
+  'TRACK_58',
+  'TRACK_63',
+]);
+
+function defaultRollDice(): [DieValue, DieValue] {
+  const roll = (): DieValue =>
+    (Math.floor(Math.random() * 6) + 1) as DieValue;
+  return [roll(), roll()];
+}
+
+function formatTrackNode(index: number): NodeId {
+  return `TRACK_${String(index).padStart(2, '0')}` as NodeId;
+}
+
+function createInitialTokens(color: PlayerColor): MockToken[] {
+  const jailNode = `JAIL_${color}` as NodeId;
+  return ([0, 1, 2, 3] as const).map((tokenId) => ({
+    tokenId,
+    color,
+    nodeId: jailNode,
+    stepsFromSalida: -1,
+  }));
+}
+
+function advanceNode(
+  fromNodeId: NodeId,
+  color: PlayerColor,
+  steps: number,
+): NodeId | null {
+  if (steps <= 0) {
+    return fromNodeId;
+  }
+  let current: NodeId = fromNodeId;
+  for (let i = 0; i < steps; i += 1) {
+    if (current === 'META') {
+      return null;
+    }
+    if (current === HOME_ENTRY_NODE[color]) {
+      current = `HOME_${color}_0` as NodeId;
+    } else if (current.startsWith('TRACK_')) {
+      const idx = Number(current.slice(6));
+      current = formatTrackNode((idx + 1) % 68);
+    } else if (current.startsWith('HOME_')) {
+      const idx = Number(current.split('_')[2]);
+      current =
+        idx === 6 ? 'META' : (`HOME_${color}_${idx + 1}` as NodeId);
+    } else if (current.startsWith('JAIL_')) {
+      current = SALIDA_NODE[color];
+    }
+  }
+  return current;
+}
+
+function isSafeNode(nodeId: NodeId): boolean {
+  return (
+    SAFE_TRACK_NODES.has(nodeId) ||
+    nodeId.startsWith('HOME_') ||
+    nodeId.startsWith('JAIL_') ||
+    nodeId === 'META'
+  );
+}
+
+export function createMockServer(
+  options: MockServerOptions = {},
+): GameTransport {
+  const now = options.now ?? (() => Date.now());
+  const rollDice = options.rollDice ?? defaultRollDice;
+
+  let connected = false;
+  let idCounter = 1;
+  const users = new Map<string, StoredUser>();
+  const sessions = new Map<string, StoredSession>();
+  const messageListeners = new Set<(message: ServerToClientEnvelope) => void>();
+  const statusListeners = new Set<(status: ConnectionStatus) => void>();
+
+  const room: RoomState = {
+    status: 'WAITING',
+    hostUserId: null,
+    participants: [],
+    turnOrder: [],
+    activeTurnIndex: 0,
+    turnPhase: 'WAIT_INITIAL_ROLL',
+    turnDeadlineMs: null,
+    pendingDice: null,
+    consecutivePairs: 0,
+    jailAttemptsLeft: 3,
+    matchId: null,
+    startedAtMs: null,
+    syncId: null,
+    syncPendingUserIds: new Set<string>(),
+    initialRolls: {},
+    tieBreakRound: 0,
+    pendingInitialIds: [],
+  };
+
+  const nextId = (prefix: string): string => {
+    const id = `${prefix}-${idCounter}`;
+    idCounter += 1;
+    return id;
+  };
+
+  const emitStatus = (status: ConnectionStatus): void => {
+    for (const listener of statusListeners) {
+      listener(status);
+    }
+  };
+
+  const emit = (message: ServerToClientEnvelope): void => {
+    for (const listener of messageListeners) {
+      listener(message);
+    }
+  };
+
+  const emitError = (
+    code: ErrorCode,
+    message: string,
+    relatedEvent: string,
+    requestId?: string | null,
+  ): void => {
+    emit({
+      event: 'server.error',
+      delivery: 'unicast',
+      timestamp_ms: now(),
+      request_id: requestId ?? null,
+      payload: {
+        code,
+        message,
+        related_event: relatedEvent,
+      },
+    });
+  };
+
+  const toParticipantInfo = (p: MockParticipant): ParticipantInfo => ({
+    participant_id: p.participantId,
+    display_name: p.displayName,
+    is_bot: p.isBot,
+    color: p.color,
+    connection_status: p.connectionStatus,
+  });
+
+  const buildTokensSnapshot = (): TokenSnapshot[] =>
+    room.participants
+      .filter((p) => p.connectionStatus === 'CONNECTED' && p.color !== null)
+      .flatMap((p) =>
+        p.tokens.map((t) => ({
+          participant_id: p.participantId,
+          token_id: t.tokenId,
+          color: t.color,
+          node_id: t.nodeId,
+          steps_from_salida: t.stepsFromSalida,
+        })),
+      );
+
+  const emitRoomState = (requestId?: string | null): void => {
+    emit({
+      event: 'room.state_updated',
+      delivery: 'broadcast',
+      timestamp_ms: now(),
+      room_id: 'global',
+      request_id: requestId ?? null,
+      payload: {
+        status: room.status,
+        locked: room.status !== 'WAITING',
+        host_user_id: room.hostUserId,
+        participants: room.participants.map(toParticipantInfo),
+      },
+    });
+  };
+
+  const resolveSession = (
+    envelope: ClientToServerEnvelope,
+  ): StoredSession | null => {
+    if (!('session_token' in envelope)) {
+      return null;
+    }
+    const session = sessions.get(envelope.session_token);
+    if (!session) {
+      emitError(
+        'UNAUTHENTICATED',
+        'Sesión inválida o expirada.',
+        envelope.event,
+        envelope.request_id,
+      );
+      return null;
+    }
+    return session;
+  };
+
+  const applyCaptures = (
+    actorId: string,
+    targetNodeId: NodeId,
+  ): CaptureRecord[] => {
+    if (isSafeNode(targetNodeId)) {
+      return [];
+    }
+    const captures: CaptureRecord[] = [];
+    for (const participant of room.participants) {
+      if (
+        participant.participantId === actorId ||
+        participant.connectionStatus !== 'CONNECTED'
+      ) {
+        continue;
+      }
+      for (const token of participant.tokens) {
+        if (token.nodeId === targetNodeId) {
+          const jailNode = `JAIL_${token.color}` as NodeId;
+          captures.push({
+            victim_participant_id: participant.participantId,
+            victim_token_id: token.tokenId,
+            victim_color: token.color,
+            sent_from_node_id: token.nodeId,
+            sent_to_node_id: jailNode,
+          });
+          token.nodeId = jailNode;
+          token.stepsFromSalida = -1;
+        }
+      }
+    }
+    const actor = room.participants.find((p) => p.participantId === actorId);
+    if (actor) {
+      actor.capturesMade += captures.length;
+    }
+    return captures;
+  };
+
+  const advanceTurn = (
+    reason: 'NORMAL' | 'PAIRS_RETAIN' | 'NO_LEGAL_MOVES',
+    requestId?: string | null,
+  ): void => {
+    if (reason !== 'PAIRS_RETAIN') {
+      room.activeTurnIndex =
+        (room.activeTurnIndex + 1) % room.turnOrder.length;
+      room.consecutivePairs = 0;
+      room.jailAttemptsLeft = 3;
+    }
+    room.turnPhase = 'WAIT_ROLL';
+    room.pendingDice = null;
+    room.turnDeadlineMs = now() + 60_000;
+
+    const activeId = room.turnOrder[room.activeTurnIndex];
+    const active = room.participants.find((p) => p.participantId === activeId);
+    if (!active || !active.color) {
+      return;
+    }
+    emit({
+      event: 'match.turn_changed',
+      delivery: 'broadcast',
+      timestamp_ms: now(),
+      room_id: 'global',
+      request_id: requestId ?? null,
+      payload: {
+        active_participant_id: active.participantId,
+        active_color: active.color,
+        turn_phase: 'WAIT_ROLL',
+        turn_deadline_ms: active.isBot ? null : room.turnDeadlineMs,
+        jail_attempts_left: room.jailAttemptsLeft,
+        consecutive_pairs: room.consecutivePairs,
+        reason,
+        notice_text: `Turno de ${active.displayName}.`,
+      },
+    });
+  };
+
+  const finishMatch = (
+    winner: MockParticipant,
+    reason: 'FOUR_TOKENS_META' | 'DEFAULT_DISCONNECT',
+    requestId?: string | null,
+  ): void => {
+    if (!winner.color || !room.matchId) {
+      return;
+    }
+    const endedAt = now();
+    const summary = room.participants
+      .filter((p) => p.color !== null)
+      .map((p) => ({
+        participant_id: p.participantId,
+        display_name: p.displayName,
+        color: p.color as PlayerColor,
+        is_bot: p.isBot,
+        tokens_in_meta: p.tokens.filter((t) => t.nodeId === 'META').length,
+        captures_made: p.capturesMade,
+        final_status:
+          p.participantId === winner.participantId
+            ? ('WON' as const)
+            : p.connectionStatus === 'DISCONNECTED'
+              ? ('DISCONNECTED' as const)
+              : ('LOST' as const),
+      }));
+
+    const userById = new Map(
+      Array.from(users.values()).map((u) => [u.userId, u]),
+    );
+    for (const p of room.participants) {
+      if (p.isBot || !p.color) {
+        continue;
+      }
+      const user = userById.get(p.participantId);
+      if (!user) {
+        continue;
+      }
+      user.matchesPlayed += 1;
+      if (p.participantId === winner.participantId) {
+        user.matchesWon += 1;
+      }
+      user.history.unshift({
+        match_id: room.matchId,
+        ended_at_ms: endedAt,
+        color: p.color,
+        outcome:
+          p.participantId === winner.participantId
+            ? 'WON'
+            : p.connectionStatus === 'DISCONNECTED'
+              ? 'DISCONNECTED'
+              : 'LOST',
+        winner_name: winner.displayName,
+        tokens_in_meta: p.tokens.filter((t) => t.nodeId === 'META').length,
+      });
+      user.history = user.history.slice(0, 10);
+    }
+
+    emit({
+      event: 'match.finished',
+      delivery: 'broadcast',
+      timestamp_ms: endedAt,
+      room_id: 'global',
+      request_id: requestId ?? null,
+      payload: {
+        match_id: room.matchId,
+        winner_participant_id: winner.participantId,
+        winner_name: winner.displayName,
+        winner_color: winner.color,
+        finish_reason: reason,
+        summary,
+        room_unlocked: true,
+      },
+    });
+
+    room.status = 'WAITING';
+    room.participants = [];
+    room.hostUserId = null;
+    room.turnOrder = [];
+    room.matchId = null;
+    room.pendingDice = null;
+    emitRoomState(null);
+  };
+
+  const findBestRecommendation = (
+    participant: MockParticipant,
+    dice: [DieValue, DieValue],
+  ): {
+    actionKind: ActionKind;
+    moves: PlannedStep[];
+    justification: string;
+  } | null => {
+    const color = participant.color;
+    if (!color) {
+      return null;
+    }
+    const [d1, d2] = dice;
+    const isPair = d1 === d2;
+    const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
+    const onBoard = participant.tokens.filter(
+      (t) => t.stepsFromSalida >= 0 && t.stepsFromSalida < 71,
+    );
+
+    if (isPair && inJail.length >= 1 && inJail.length <= 3) {
+      const salida = SALIDA_NODE[color];
+      return {
+        actionKind: 'JAIL_EXIT_ALL',
+        moves: inJail.map((t) => ({
+          token_id: t.tokenId,
+          from_node_id: t.nodeId,
+          to_node_id: salida,
+          steps: 0,
+        })),
+        justification: `Saca ${inJail.length} ficha(s) de la cárcel a salida y repite turno.`,
+      };
+    }
+
+    const total = d1 + d2;
+    for (const token of onBoard) {
+      const target = advanceNode(token.nodeId, color, total);
+      if (target) {
+        return {
+          actionKind: 'MOVE_SUM',
+          moves: [
+            {
+              token_id: token.tokenId,
+              from_node_id: token.nodeId,
+              to_node_id: target,
+              steps: total,
+            },
+          ],
+          justification: `Avanza la ficha #${token.tokenId + 1} ${total} casillas hasta ${target}.`,
+        };
+      }
+    }
+
+    if (onBoard.length >= 2) {
+      const firstTarget = advanceNode(onBoard[0].nodeId, color, d1);
+      const secondTarget = advanceNode(onBoard[1].nodeId, color, d2);
+      if (firstTarget && secondTarget) {
+        return {
+          actionKind: 'MOVE_SPLIT',
+          moves: [
+            {
+              token_id: onBoard[0].tokenId,
+              from_node_id: onBoard[0].nodeId,
+              to_node_id: firstTarget,
+              steps: d1,
+            },
+            {
+              token_id: onBoard[1].tokenId,
+              from_node_id: onBoard[1].nodeId,
+              to_node_id: secondTarget,
+              steps: d2,
+            },
+          ],
+          justification: `Divide los dados entre ficha #${onBoard[0].tokenId + 1} y ficha #${onBoard[1].tokenId + 1}.`,
+        };
+      }
+    }
+
+    for (const die of [d1, d2]) {
+      for (const token of onBoard) {
+        const target = advanceNode(token.nodeId, color, die);
+        if (target) {
+          return {
+            actionKind: 'MOVE_SINGLE',
+            moves: [
+              {
+                token_id: token.tokenId,
+                from_node_id: token.nodeId,
+                to_node_id: target,
+                steps: die,
+              },
+            ],
+            justification: `Mueve ficha #${token.tokenId + 1} el único dado disponible (${die}).`,
+          };
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const resolveInitialRound = (requestId?: string | null): void => {
+    while (room.pendingInitialIds.length > 0) {
+      const nextBotId = room.pendingInitialIds.find((id) =>
+        room.participants.some((p) => p.participantId === id && p.isBot),
+      );
+      if (!nextBotId) {
+        return;
+      }
+      const bot = room.participants.find((p) => p.participantId === nextBotId);
+      if (!bot) {
+        return;
+      }
+      const dice = rollDice();
+      const total = dice[0] + dice[1];
+      room.initialRolls[bot.participantId] = total;
+      room.pendingInitialIds = room.pendingInitialIds.filter(
+        (id) => id !== bot.participantId,
+      );
+
+      if (room.pendingInitialIds.length > 0) {
+        emit({
+          event: 'match.initial_roll_result',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: null,
+          payload: {
+            participant_id: bot.participantId,
+            display_name: bot.displayName,
+            dice,
+            total,
+            tie_break_round: room.tieBreakRound,
+            pending_participants: [...room.pendingInitialIds],
+            winner_participant_id: null,
+          },
+        });
+        continue;
+      }
+
+      const maxTotal = Math.max(...Object.values(room.initialRolls));
+      const tied = Object.entries(room.initialRolls)
+        .filter(([, score]) => score === maxTotal)
+        .map(([id]) => id);
+
+      if (tied.length === 1) {
+        const winnerId = tied[0];
+        emit({
+          event: 'match.initial_roll_result',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: null,
+          payload: {
+            participant_id: bot.participantId,
+            display_name: bot.displayName,
+            dice,
+            total,
+            tie_break_round: room.tieBreakRound,
+            pending_participants: [],
+            winner_participant_id: winnerId,
+          },
+        });
+        room.status = 'IN_PROGRESS';
+        room.activeTurnIndex = room.turnOrder.indexOf(winnerId);
+        room.turnPhase = 'WAIT_ROLL';
+        room.jailAttemptsLeft = 3;
+        room.consecutivePairs = 0;
+        room.turnDeadlineMs = now() + 60_000;
+        const winner = room.participants.find(
+          (p) => p.participantId === winnerId,
+        );
+        if (winner?.color) {
+          emit({
+            event: 'match.turn_changed',
+            delivery: 'broadcast',
+            timestamp_ms: now(),
+            room_id: 'global',
+            request_id: requestId ?? null,
+            payload: {
+              active_participant_id: winner.participantId,
+              active_color: winner.color,
+              turn_phase: 'WAIT_ROLL',
+              turn_deadline_ms: winner.isBot ? null : room.turnDeadlineMs,
+              jail_attempts_left: 3,
+              consecutive_pairs: 0,
+              reason: 'INITIAL_WINNER',
+              notice_text: `Turno inicial para ${winner.displayName}.`,
+            },
+          });
+        }
+        return;
+      }
+
+      room.tieBreakRound += 1;
+      room.pendingInitialIds = tied;
+      room.initialRolls = {};
+      emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: null,
+        payload: {
+          participant_id: bot.participantId,
+          display_name: bot.displayName,
+          dice,
+          total,
+          tie_break_round: room.tieBreakRound,
+          pending_participants: [...room.pendingInitialIds],
+          winner_participant_id: null,
+        },
+      });
+      return;
+    }
+  };
+
+  const handleAuth = (envelope: ClientToServerEnvelope): void => {
+    if (envelope.event === 'auth.register') {
+      const normalized = envelope.payload.username.trim().toLowerCase();
+      if (users.has(normalized)) {
+        emitError(
+          'USERNAME_TAKEN',
+          'Ese nombre de usuario ya está en uso.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const userId = nextId('u');
+      users.set(normalized, {
+        userId,
+        username: envelope.payload.username.trim(),
+        password: envelope.payload.password,
+        matchesPlayed: 0,
+        matchesWon: 0,
+        history: [],
+      });
+      emit({
+        event: 'auth.registered',
+        delivery: 'unicast',
+        timestamp_ms: now(),
+        request_id: envelope.request_id ?? null,
+        payload: {
+          user_id: userId,
+          username: envelope.payload.username.trim(),
+        },
+      });
+      return;
+    }
+
+    if (envelope.event === 'auth.login') {
+      const normalized = envelope.payload.username.trim().toLowerCase();
+      const user = users.get(normalized);
+      if (!user || user.password !== envelope.payload.password) {
+        emitError(
+          'INVALID_CREDENTIALS',
+          'Usuario o contraseña incorrectos.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const sessionToken = nextId('tok');
+      sessions.set(sessionToken, {
+        sessionToken,
+        userId: user.userId,
+        username: user.username,
+      });
+      emit({
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: now(),
+        request_id: envelope.request_id ?? null,
+        payload: {
+          session_token: sessionToken,
+          user_id: user.userId,
+          username: user.username,
+        },
+      });
+      return;
+    }
+
+    const session = resolveSession(envelope);
+    if (!session) {
+      return;
+    }
+    sessions.delete(session.sessionToken);
+    if (room.status === 'WAITING') {
+      room.participants = room.participants.filter(
+        (p) => p.participantId !== session.userId,
+      );
+      if (room.hostUserId === session.userId) {
+        const nextHost = room.participants.find((p) => !p.isBot);
+        room.hostUserId = nextHost ? nextHost.participantId : null;
+      }
+      emitRoomState(null);
+    }
+    emit({
+      event: 'auth.logged_out',
+      delivery: 'unicast',
+      timestamp_ms: now(),
+      request_id: envelope.request_id ?? null,
+      payload: { username: session.username },
+    });
+  };
+
+  const handleRoom = (
+    envelope: ClientToServerEnvelope,
+    session: StoredSession,
+  ): void => {
+    if (envelope.event === 'room.join') {
+      if (room.status !== 'WAITING') {
+        emitError(
+          'ROOM_LOCKED',
+          'La partida ya inició; la sala está bloqueada.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      if (
+        room.participants.some((p) => p.participantId === session.userId)
+      ) {
+        emitError(
+          'ALREADY_IN_ROOM',
+          'Ya estás dentro de la sala.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      if (room.participants.length >= 4) {
+        emitError(
+          'ROOM_FULL',
+          'La sala alcanzó el máximo de 4 participantes.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      room.participants.push({
+        participantId: session.userId,
+        displayName: session.username,
+        isBot: false,
+        color: null,
+        connectionStatus: 'CONNECTED',
+        tokens: [],
+        capturesMade: 0,
+      });
+      if (!room.hostUserId) {
+        room.hostUserId = session.userId;
+      }
+      emitRoomState(envelope.request_id);
+      return;
+    }
+
+    if (envelope.event === 'room.leave') {
+      if (room.status !== 'WAITING') {
+        emitError(
+          'INVALID_PHASE',
+          'No puedes abandonar la sala durante una partida.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      room.participants = room.participants.filter(
+        (p) => p.participantId !== session.userId,
+      );
+      if (room.hostUserId === session.userId) {
+        const nextHost = room.participants.find((p) => !p.isBot);
+        room.hostUserId = nextHost ? nextHost.participantId : null;
+      }
+      emitRoomState(envelope.request_id);
+      return;
+    }
+
+    if (envelope.event === 'room.select_color') {
+      if (room.status !== 'WAITING') {
+        emitError(
+          'INVALID_PHASE',
+          'Solo puedes cambiar de color en la sala de espera.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const participant = room.participants.find(
+        (p) => p.participantId === session.userId,
+      );
+      if (!participant) {
+        emitError(
+          'INVALID_PHASE',
+          'Debes unirte a la sala antes de elegir color.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const taken = room.participants.some(
+        (p) =>
+          p.participantId !== session.userId &&
+          p.color === envelope.payload.color,
+      );
+      if (taken) {
+        emitError(
+          'COLOR_TAKEN',
+          'Ese color ya fue seleccionado por otro jugador.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      participant.color = envelope.payload.color;
+      participant.tokens = createInitialTokens(envelope.payload.color);
+      emitRoomState(envelope.request_id);
+      return;
+    }
+
+    if (room.hostUserId !== session.userId) {
+      emitError(
+        'FORBIDDEN_NOT_HOST',
+        'Solo el anfitrión puede realizar esta acción.',
+        envelope.event,
+        envelope.request_id,
+      );
+      return;
+    }
+
+    if (envelope.event === 'room.add_bot') {
+      if (room.status !== 'WAITING') {
+        emitError(
+          'INVALID_PHASE',
+          'No puedes agregar Bots con la partida iniciada.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      if (room.participants.length >= 4) {
+        emitError(
+          'ROOM_FULL',
+          'La sala alcanzó el máximo de 4 participantes.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const used = new Set(
+        room.participants
+          .map((p) => p.color)
+          .filter((c): c is PlayerColor => c !== null),
+      );
+      const chosenColor =
+        envelope.payload.color ??
+        COLOR_ORDER.find((color) => !used.has(color));
+      if (!chosenColor || used.has(chosenColor)) {
+        emitError(
+          'COLOR_TAKEN',
+          'Ese color ya está ocupado.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      room.participants.push({
+        participantId: nextId('bot'),
+        displayName: BOT_LABELS[chosenColor],
+        isBot: true,
+        color: chosenColor,
+        connectionStatus: 'CONNECTED',
+        tokens: createInitialTokens(chosenColor),
+        capturesMade: 0,
+      });
+      emitRoomState(envelope.request_id);
+      return;
+    }
+
+    if (envelope.event === 'room.remove_bot') {
+      room.participants = room.participants.filter(
+        (p) =>
+          !(
+            p.isBot && p.participantId === envelope.payload.participant_id
+          ),
+      );
+      emitRoomState(envelope.request_id);
+      return;
+    }
+
+    if (envelope.event === 'room.start_match') {
+      if (room.participants.length < 2) {
+        emitError(
+          'NOT_ENOUGH_PLAYERS',
+          'Se requieren entre 2 y 4 participantes para iniciar.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      if (room.participants.some((p) => p.color === null)) {
+        emitError(
+          'COLOR_REQUIRED',
+          'Todos los participantes deben elegir un color antes de iniciar.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+
+      room.status = 'SYNCING';
+      room.matchId = nextId('match');
+      room.syncId = nextId('sync');
+      room.syncPendingUserIds = new Set(
+        room.participants
+          .filter((p) => !p.isBot)
+          .map((p) => p.participantId),
+      );
+      emitRoomState(envelope.request_id);
+      emit({
+        event: 'time.sync_request',
+        delivery: 'unicast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: null,
+        payload: {
+          sync_id: room.syncId,
+          server_t0_ms: now(),
+        },
+      });
+    }
+  };
+
+  const handleTimeSync = (
+    envelope: Extract<ClientToServerEnvelope, { event: 'time.sync_client_time' }>,
+    session: StoredSession,
+  ): void => {
+    if (
+      room.status !== 'SYNCING' ||
+      room.syncId !== envelope.payload.sync_id
+    ) {
+      return;
+    }
+    const serverTime = now();
+    const offsetMs = Math.round(serverTime - envelope.payload.client_time_ms);
+    emit({
+      event: 'time.sync_adjustment',
+      delivery: 'unicast',
+      timestamp_ms: serverTime,
+      room_id: 'global',
+      request_id: envelope.request_id ?? null,
+      payload: {
+        sync_id: envelope.payload.sync_id,
+        offset_ms: offsetMs,
+        synced_epoch_ms: serverTime,
+        rtt_ms: 10,
+      },
+    });
+
+    room.syncPendingUserIds.delete(session.userId);
+    if (room.syncPendingUserIds.size > 0) {
+      return;
+    }
+
+    room.turnOrder = [...room.participants]
+      .sort(
+        (a, b) =>
+          COLOR_ORDER.indexOf(a.color as PlayerColor) -
+          COLOR_ORDER.indexOf(b.color as PlayerColor),
+      )
+      .map((p) => p.participantId);
+
+    for (const participant of room.participants) {
+      if (participant.color) {
+        participant.tokens = createInitialTokens(participant.color);
+        participant.capturesMade = 0;
+      }
+    }
+
+    room.status = 'INITIAL_ROLL';
+    room.turnPhase = 'WAIT_INITIAL_ROLL';
+    room.startedAtMs = now();
+    room.initialRolls = {};
+    room.tieBreakRound = 0;
+    room.pendingInitialIds = [...room.turnOrder];
+
+    emitRoomState(null);
+    emit({
+      event: 'match.started',
+      delivery: 'broadcast',
+      timestamp_ms: room.startedAtMs,
+      room_id: 'global',
+      request_id: null,
+      payload: {
+        match_id: room.matchId as string,
+        started_at_ms: room.startedAtMs,
+        phase: 'INITIAL_ROLL',
+        turn_order: [...room.turnOrder],
+        tokens_snapshot: buildTokensSnapshot(),
+      },
+    });
+  };
+
+  const handleMatch = (
+    envelope: ClientToServerEnvelope,
+    session: StoredSession,
+  ): void => {
+    if (envelope.event === 'match.roll_initial') {
+      if (
+        room.status !== 'INITIAL_ROLL' ||
+        !room.pendingInitialIds.includes(session.userId)
+      ) {
+        emitError(
+          'INVALID_PHASE',
+          'No corresponde tirada inicial en este momento.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const participant = room.participants.find(
+        (p) => p.participantId === session.userId,
+      );
+      if (!participant) {
+        return;
+      }
+      const dice = rollDice();
+      const total = dice[0] + dice[1];
+      room.initialRolls[participant.participantId] = total;
+      room.pendingInitialIds = room.pendingInitialIds.filter(
+        (id) => id !== participant.participantId,
+      );
+
+      emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: envelope.request_id ?? null,
+        payload: {
+          participant_id: participant.participantId,
+          display_name: participant.displayName,
+          dice,
+          total,
+          tie_break_round: room.tieBreakRound,
+          pending_participants: [...room.pendingInitialIds],
+          winner_participant_id: null,
+        },
+      });
+
+      resolveInitialRound(envelope.request_id);
+      return;
+    }
+
+    if (room.status !== 'IN_PROGRESS') {
+      emitError(
+        'INVALID_PHASE',
+        'La partida aún no está en curso.',
+        envelope.event,
+        envelope.request_id,
+      );
+      return;
+    }
+
+    const activeId = room.turnOrder[room.activeTurnIndex];
+    if (session.userId !== activeId) {
+      emitError(
+        'NOT_YOUR_TURN',
+        'No es tu turno en este momento.',
+        envelope.event,
+        envelope.request_id,
+      );
+      return;
+    }
+
+    const participant = room.participants.find((p) => p.participantId === activeId);
+    if (!participant || !participant.color) {
+      return;
+    }
+
+    if (envelope.event === 'match.roll_dice') {
+      if (room.turnPhase !== 'WAIT_ROLL') {
+        emitError(
+          'INVALID_PHASE',
+          'Ya lanzaste los dados en este turno.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+
+      const dice = rollDice();
+      const isPair = dice[0] === dice[1];
+      const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
+
+      if (inJail.length === 4) {
+        if (isPair) {
+          room.consecutivePairs += 1;
+          const salida = SALIDA_NODE[participant.color];
+          const moved: MovedTokenRecord[] = inJail.map((t) => {
+            const from = t.nodeId;
+            t.nodeId = salida;
+            t.stepsFromSalida = 0;
+            return {
+              participant_id: participant.participantId,
+              token_id: t.tokenId,
+              color: participant.color as PlayerColor,
+              from_node_id: from,
+              to_node_id: salida,
+              steps_from_salida: 0,
+            };
+          });
+          emit({
+            event: 'match.dice_rolled',
+            delivery: 'broadcast',
+            timestamp_ms: now(),
+            room_id: 'global',
+            request_id: envelope.request_id ?? null,
+            payload: {
+              participant_id: participant.participantId,
+              is_bot: participant.isBot,
+              dice,
+              is_pair: true,
+              consecutive_pairs: room.consecutivePairs,
+              jail_attempts_left: room.jailAttemptsLeft,
+              has_legal_moves: true,
+              turn_phase: 'WAIT_ROLL',
+              notice_text: `${participant.displayName} sacó pares (${dice[0]}-${dice[1]}) y liberó sus 4 fichas.`,
+            },
+          });
+          emit({
+            event: 'match.board_updated',
+            delivery: 'broadcast',
+            timestamp_ms: now(),
+            room_id: 'global',
+            request_id: envelope.request_id ?? null,
+            payload: {
+              actor_participant_id: participant.participantId,
+              is_bot: participant.isBot,
+              action_kind: 'JAIL_EXIT_ALL',
+              moved_tokens: moved,
+              captures: [],
+              tokens_snapshot: buildTokensSnapshot(),
+              notice_text: `${participant.displayName} sacó sus 4 fichas a salida.`,
+            },
+          });
+          advanceTurn('PAIRS_RETAIN', null);
+          return;
+        }
+
+        room.jailAttemptsLeft = Math.max(0, room.jailAttemptsLeft - 1);
+        emit({
+          event: 'match.dice_rolled',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: envelope.request_id ?? null,
+          payload: {
+            participant_id: participant.participantId,
+            is_bot: participant.isBot,
+            dice,
+            is_pair: false,
+            consecutive_pairs: 0,
+            jail_attempts_left: room.jailAttemptsLeft,
+            has_legal_moves: false,
+            turn_phase: 'WAIT_ROLL',
+            notice_text: `${participant.displayName} sacó ${dice[0]}-${dice[1]} sin pares.`,
+          },
+        });
+        if (room.jailAttemptsLeft === 0) {
+          advanceTurn('NO_LEGAL_MOVES', null);
+        }
+        return;
+      }
+
+      if (isPair) {
+        room.consecutivePairs += 1;
+      }
+      if (room.consecutivePairs >= 3) {
+        room.turnPhase = 'WAIT_CROWN_CHOICE';
+        emit({
+          event: 'match.dice_rolled',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: envelope.request_id ?? null,
+          payload: {
+            participant_id: participant.participantId,
+            is_bot: participant.isBot,
+            dice,
+            is_pair: isPair,
+            consecutive_pairs: 3,
+            jail_attempts_left: room.jailAttemptsLeft,
+            has_legal_moves: true,
+            turn_phase: 'WAIT_CROWN_CHOICE',
+            notice_text: `${participant.displayName} logró 3 pares seguidos y puede coronar una ficha.`,
+          },
+        });
+        return;
+      }
+
+      const recommendation = findBestRecommendation(participant, dice);
+      if (!recommendation) {
+        emit({
+          event: 'match.dice_rolled',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: envelope.request_id ?? null,
+          payload: {
+            participant_id: participant.participantId,
+            is_bot: participant.isBot,
+            dice,
+            is_pair: isPair,
+            consecutive_pairs: room.consecutivePairs,
+            jail_attempts_left: room.jailAttemptsLeft,
+            has_legal_moves: false,
+            turn_phase: 'WAIT_ROLL',
+            notice_text: `${participant.displayName} no tiene movimientos legales.`,
+          },
+        });
+        advanceTurn(isPair ? 'PAIRS_RETAIN' : 'NO_LEGAL_MOVES', null);
+        return;
+      }
+
+      room.pendingDice = dice;
+      room.turnPhase = 'WAIT_ACTION';
+      emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: envelope.request_id ?? null,
+        payload: {
+          participant_id: participant.participantId,
+          is_bot: participant.isBot,
+          dice,
+          is_pair: isPair,
+          consecutive_pairs: room.consecutivePairs,
+          jail_attempts_left: room.jailAttemptsLeft,
+          has_legal_moves: true,
+          turn_phase: 'WAIT_ACTION',
+          notice_text: `${participant.displayName} sacó ${dice[0]}-${dice[1]}.`,
+        },
+      });
+      emit({
+        event: 'match.move_recommendation',
+        delivery: 'unicast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: null,
+        payload: {
+          recommendation_id: nextId('rec'),
+          dice,
+          action_kind: recommendation.actionKind,
+          suggested_moves: recommendation.moves,
+          justification: recommendation.justification,
+        },
+      });
+      return;
+    }
+
+    if (envelope.event === 'match.move_token') {
+      if (room.turnPhase !== 'WAIT_ACTION' || !room.pendingDice) {
+        emitError(
+          'INVALID_PHASE',
+          'Debes lanzar los dados antes de mover.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const movedTokens: MovedTokenRecord[] = [];
+      const captures: CaptureRecord[] = [];
+      const tokenById = new Map(
+        participant.tokens.map((t) => [t.tokenId, t]),
+      );
+      for (const intent of envelope.payload.moves) {
+        const token = tokenById.get(intent.token_id);
+        if (!token || token.stepsFromSalida < 0) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'La ficha seleccionada no puede moverse así.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        const from = token.nodeId;
+        const [d1, d2] = room.pendingDice;
+        const steps =
+          envelope.payload.moves.length === 1
+            ? advanceNode(from, participant.color, d1 + d2) === intent.to_node_id
+              ? d1 + d2
+              : advanceNode(from, participant.color, d1) === intent.to_node_id
+                ? d1
+                : d2
+            : advanceNode(from, participant.color, d1) === intent.to_node_id
+              ? d1
+              : d2;
+        if (
+          advanceNode(from, participant.color, steps) !== intent.to_node_id
+        ) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'La casilla destino no coincide con el conteo de dados.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        token.nodeId = intent.to_node_id;
+        token.stepsFromSalida += steps;
+        movedTokens.push({
+          participant_id: participant.participantId,
+          token_id: token.tokenId,
+          color: participant.color,
+          from_node_id: from,
+          to_node_id: intent.to_node_id,
+          steps_from_salida: token.stepsFromSalida,
+        });
+        captures.push(...applyCaptures(participant.participantId, intent.to_node_id));
+      }
+
+      const wasPair = room.pendingDice[0] === room.pendingDice[1];
+      const actionKind: ActionKind =
+        envelope.payload.moves.length === 2 ? 'MOVE_SPLIT' : 'MOVE_SUM';
+      emit({
+        event: 'match.board_updated',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: envelope.request_id ?? null,
+        payload: {
+          actor_participant_id: participant.participantId,
+          is_bot: participant.isBot,
+          action_kind: actionKind,
+          moved_tokens: movedTokens,
+          captures,
+          tokens_snapshot: buildTokensSnapshot(),
+          notice_text: `${participant.displayName} movió su ficha.`,
+        },
+      });
+
+      if (participant.tokens.every((t) => t.nodeId === 'META')) {
+        finishMatch(participant, 'FOUR_TOKENS_META', null);
+        return;
+      }
+      advanceTurn(wasPair ? 'PAIRS_RETAIN' : 'NORMAL', null);
+      return;
+    }
+
+    if (envelope.event === 'match.crown_token') {
+      if (room.turnPhase !== 'WAIT_CROWN_CHOICE') {
+        emitError(
+          'INVALID_PHASE',
+          'Solo puedes coronar tras tres pares seguidos.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const token = participant.tokens.find(
+        (t) => t.tokenId === envelope.payload.token_id && t.nodeId !== 'META',
+      );
+      if (!token) {
+        emitError(
+          'ILLEGAL_MOVE',
+          'Ficha inválida para coronar.',
+          envelope.event,
+          envelope.request_id,
+        );
+        return;
+      }
+      const from = token.nodeId;
+      token.nodeId = 'META';
+      token.stepsFromSalida = 71;
+      emit({
+        event: 'match.board_updated',
+        delivery: 'broadcast',
+        timestamp_ms: now(),
+        room_id: 'global',
+        request_id: envelope.request_id ?? null,
+        payload: {
+          actor_participant_id: participant.participantId,
+          is_bot: participant.isBot,
+          action_kind: 'CROWN',
+          moved_tokens: [
+            {
+              participant_id: participant.participantId,
+              token_id: token.tokenId,
+              color: participant.color,
+              from_node_id: from,
+              to_node_id: 'META',
+              steps_from_salida: 71,
+            },
+          ],
+          captures: [],
+          tokens_snapshot: buildTokensSnapshot(),
+          notice_text: `${participant.displayName} coronó una ficha por 3 pares.`,
+        },
+      });
+      if (participant.tokens.every((t) => t.nodeId === 'META')) {
+        finishMatch(participant, 'FOUR_TOKENS_META', null);
+        return;
+      }
+      advanceTurn('NORMAL', null);
+    }
+  };
+
+  const handleStats = (
+    envelope: Extract<ClientToServerEnvelope, { event: 'stats.query' }>,
+    session: StoredSession,
+  ): void => {
+    const requestedName =
+      envelope.payload.target_username?.trim() ?? session.username;
+    const targetUser = users.get(requestedName.toLowerCase());
+    if (!targetUser) {
+      emitError(
+        'USER_NOT_FOUND',
+        'El jugador consultado no existe.',
+        envelope.event,
+        envelope.request_id,
+      );
+      return;
+    }
+
+    const callerUser = Array.from(users.values()).find(
+      (u) => u.userId === session.userId,
+    );
+
+    const leaderboard: LeaderboardEntry[] = Array.from(users.values())
+      .map((u) => ({
+        username: u.username,
+        matches_won: u.matchesWon,
+        matches_played: u.matchesPlayed,
+        win_rate_pct:
+          u.matchesPlayed > 0
+            ? Number(((u.matchesWon / u.matchesPlayed) * 100).toFixed(2))
+            : 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.matches_won - a.matches_won ||
+          b.win_rate_pct - a.win_rate_pct ||
+          b.matches_played - a.matches_played,
+      )
+      .slice(0, 10);
+
+    const winProbabilityPct =
+      targetUser.matchesPlayed > 0
+        ? Number(
+            ((targetUser.matchesWon / targetUser.matchesPlayed) * 100).toFixed(
+              2,
+            ),
+          )
+        : 0;
+
+    emit({
+      event: 'stats.response',
+      delivery: 'unicast',
+      timestamp_ms: now(),
+      request_id: envelope.request_id ?? null,
+      payload: {
+        personal_history: callerUser ? [...callerUser.history] : [],
+        leaderboard,
+        target_probability: {
+          username: targetUser.username,
+          matches_played: targetUser.matchesPlayed,
+          matches_won: targetUser.matchesWon,
+          win_probability_pct: winProbabilityPct,
+          has_history: targetUser.matchesPlayed > 0,
+        },
+      },
+    });
+  };
+
+  const send = (envelope: ClientToServerEnvelope): void => {
+    if (!connected) {
+      emitStatus('error');
+      return;
+    }
+
+    if (
+      envelope.event === 'auth.register' ||
+      envelope.event === 'auth.login' ||
+      envelope.event === 'auth.logout'
+    ) {
+      handleAuth(envelope);
+      return;
+    }
+
+    const session = resolveSession(envelope);
+    if (!session) {
+      return;
+    }
+
+    if (
+      envelope.event === 'room.join' ||
+      envelope.event === 'room.leave' ||
+      envelope.event === 'room.select_color' ||
+      envelope.event === 'room.add_bot' ||
+      envelope.event === 'room.remove_bot' ||
+      envelope.event === 'room.start_match'
+    ) {
+      handleRoom(envelope, session);
+      return;
+    }
+
+    if (envelope.event === 'time.sync_client_time') {
+      handleTimeSync(envelope, session);
+      return;
+    }
+
+    if (envelope.event === 'stats.query') {
+      handleStats(envelope, session);
+      return;
+    }
+
+    handleMatch(envelope, session);
+  };
+
+  return {
+    mode: 'mock',
+    connect: () => {
+      connected = true;
+      emitStatus('connected');
+    },
+    disconnect: () => {
+      connected = false;
+      emitStatus('disconnected');
+    },
+    send,
+    subscribe: (listener) => {
+      messageListeners.add(listener);
+      return () => {
+        messageListeners.delete(listener);
+      };
+    },
+    onStatusChange: (listener) => {
+      statusListeners.add(listener);
+      return () => {
+        statusListeners.delete(listener);
+      };
+    },
+  };
+}
