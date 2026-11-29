@@ -24,9 +24,21 @@ function createEmptyModeState(): ModeFormState {
   };
 }
 
-function validateUsername(raw: string): string | null {
+function clearFormErrors(form: ModeFormState): ModeFormState {
+  return {
+    ...form,
+    touchedUsername: form.touchedUsername && form.username.length > 0,
+    touchedPassword: form.touchedPassword && form.password.length > 0,
+    touchedConfirm: form.touchedConfirm && form.confirmPassword.length > 0,
+  };
+}
+
+function validateUsername(raw: string, mode: AuthMode): string | null {
   const trimmed = raw.trim();
-  if (trimmed.length < 3 || trimmed.length > 24) {
+  if (trimmed.length === 0) {
+    return 'El usuario no puede quedar vacío.';
+  }
+  if (mode === 'register' && (trimmed.length < 3 || trimmed.length > 24)) {
     return 'El usuario debe tener entre 3 y 24 caracteres.';
   }
   if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
@@ -35,12 +47,12 @@ function validateUsername(raw: string): string | null {
   return null;
 }
 
-function validatePassword(raw: string): string | null {
-  if (raw.length < 6 || raw.length > 128) {
-    return 'La contraseña debe tener entre 6 y 128 caracteres.';
-  }
+function validatePassword(raw: string, mode: AuthMode): string | null {
   if (raw.trim().length === 0) {
     return 'La contraseña no puede quedar vacía ni solo con espacios.';
+  }
+  if (mode === 'register' && (raw.length < 6 || raw.length > 128)) {
+    return 'La contraseña debe tener entre 6 y 128 caracteres.';
   }
   return null;
 }
@@ -50,7 +62,10 @@ function validateConfirmPassword(password: string, confirm: string): string | nu
 }
 
 function hasValidationErrors(mode: AuthMode, form: ModeFormState): boolean {
-  if (validateUsername(form.username) || validatePassword(form.password)) {
+  if (
+    validateUsername(form.username, mode) ||
+    validatePassword(form.password, mode)
+  ) {
     return true;
   }
   return (
@@ -171,6 +186,7 @@ function AuthField({
         {isPassword && (
           <button
             type="button"
+            tabIndex={-1}
             className={styles.toggleVisibility}
             aria-label={toggleLabel}
             aria-pressed={revealed}
@@ -191,29 +207,29 @@ function AuthField({
 
 export function AuthPanel() {
   const { state, sendEvent, clearError } = useGameStore();
+  const regSeq = state.registrationSeq ?? 0;
   const [mode, setMode] = useState<AuthMode>('login');
   const [forms, setForms] = useState<Record<AuthMode, ModeFormState>>({
     login: createEmptyModeState(),
     register: createEmptyModeState(),
   });
-  const [submittedRegisterUser, setSubmittedRegisterUser] = useState<string | null>(
-    null,
-  );
+  const [formEpochs, setFormEpochs] = useState<Record<AuthMode, number>>({
+    login: regSeq,
+    register: regSeq,
+  });
+  const [seenRegistrationSeq, setSeenRegistrationSeq] = useState(regSeq);
 
-  const isJustRegistered =
-    mode === 'register' &&
-    state.registeredUsername !== null &&
-    submittedRegisterUser !== null &&
-    state.registeredUsername.toLowerCase() === submittedRegisterUser.toLowerCase();
-
+  const isJustRegistered = regSeq > (seenRegistrationSeq ?? 0);
   const activeMode: AuthMode = isJustRegistered ? 'login' : mode;
-  const activeForm = forms[activeMode];
+  const getModeForm = (target: AuthMode): ModeFormState =>
+    formEpochs[target] === regSeq ? forms[target] : createEmptyModeState();
+  const activeForm = getModeForm(activeMode);
   const isConnected = state.connectionStatus === 'connected';
   const usernameError = activeForm.touchedUsername
-    ? validateUsername(activeForm.username)
+    ? validateUsername(activeForm.username, activeMode)
     : null;
   const passwordError = activeForm.touchedPassword
-    ? validatePassword(activeForm.password)
+    ? validatePassword(activeForm.password, activeMode)
     : null;
   const confirmError =
     activeMode === 'register' && activeForm.touchedConfirm
@@ -227,21 +243,27 @@ export function AuthPanel() {
   };
 
   const updateActiveForm = (patch: Partial<ModeFormState>): void => {
+    const base = getModeForm(activeMode);
     setForms((prev) => ({
       ...prev,
-      [activeMode]: { ...prev[activeMode], ...patch },
+      [activeMode]: { ...base, ...patch },
     }));
+    if (formEpochs[activeMode] !== regSeq) {
+      setFormEpochs((prev) => ({ ...prev, [activeMode]: regSeq }));
+    }
   };
 
   const switchMode = (nextMode: AuthMode): void => {
-    setMode(nextMode);
-    setSubmittedRegisterUser(null);
-    if (nextMode === 'register' && isJustRegistered) {
-      setForms((prev) => ({
-        ...prev,
-        register: createEmptyModeState(),
-      }));
+    if (nextMode === activeMode && !isJustRegistered) {
+      return;
     }
+    setMode(nextMode);
+    setSeenRegistrationSeq(regSeq);
+    setFormEpochs({ login: regSeq, register: regSeq });
+    setForms({
+      login: clearFormErrors(getModeForm('login')),
+      register: clearFormErrors(getModeForm('register')),
+    });
     resetFeedback();
   };
 
@@ -257,7 +279,6 @@ export function AuthPanel() {
 
     const trimmedUsername = activeForm.username.trim();
     if (activeMode === 'register') {
-      setSubmittedRegisterUser(trimmedUsername);
       sendEvent('auth.register', {
         username: trimmedUsername,
         password: activeForm.password,
@@ -265,6 +286,10 @@ export function AuthPanel() {
       return;
     }
 
+    if (isJustRegistered) {
+      setMode('login');
+      setSeenRegistrationSeq(regSeq);
+    }
     sendEvent('auth.login', {
       username: trimmedUsername,
       password: activeForm.password,

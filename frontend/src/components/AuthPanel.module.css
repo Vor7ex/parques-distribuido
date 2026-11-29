@@ -18,6 +18,7 @@
 }
 
 .tab {
+  position: relative;
   border: 2px solid transparent;
   border-radius: 7px;
   padding: 0.55rem 0.75rem;
@@ -41,6 +42,23 @@
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 70%),
     0 2px 0 var(--surface-ledge);
+}
+
+.tab[aria-selected='true']:focus-visible {
+  outline: none;
+  z-index: 1;
+}
+
+.tab[aria-selected='true']:focus-visible::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  bottom: -9px;
+  left: -7px;
+  border: 3px solid var(--accent-primary);
+  border-radius: 12px;
+  pointer-events: none;
 }
 
 .form {

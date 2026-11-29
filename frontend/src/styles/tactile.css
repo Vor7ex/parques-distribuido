@@ -9,6 +9,7 @@
 }
 
 .tactile-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -25,6 +26,26 @@
     inset 0 2px 0 rgb(255 255 255 / 35%),
     0 3px 0 var(--btn-side, var(--surface-ledge)),
     0 6px 10px rgb(30 25 21 / 12%);
+}
+
+.tactile-btn:focus-visible {
+  outline: none;
+}
+
+.tactile-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  bottom: -10px;
+  left: -7px;
+  border: 3px solid var(--accent-primary);
+  border-radius: calc(var(--radius-md) + 5px);
+  pointer-events: none;
+}
+
+.tactile-btn:active:focus-visible::after {
+  bottom: -8px;
 }
 
 .tactile-btn:hover {

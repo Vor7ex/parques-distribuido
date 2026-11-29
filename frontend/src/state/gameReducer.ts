@@ -66,6 +66,7 @@ export interface GameState {
   connectionStatus: ConnectionStatus;
   session: SessionState | null;
   registeredUsername: string | null;
+  registrationSeq: number;
   room: RoomViewState;
   match: MatchViewState;
   recommendation: UnicastPayloadByEvent['match.move_recommendation'] | null;
@@ -110,6 +111,7 @@ export const initialGameState: GameState = {
   connectionStatus: 'disconnected',
   session: null,
   registeredUsername: null,
+  registrationSeq: 0,
   room: INITIAL_ROOM_STATE,
   match: INITIAL_MATCH_STATE,
   recommendation: null,
@@ -156,6 +158,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         registeredUsername: envelope.payload.username,
+        registrationSeq: (state.registrationSeq ?? 0) + 1,
         lastError: null,
       };
 

@@ -67,6 +67,18 @@ describe('components/AuthPanel (T023)', () => {
       screen.getByRole('tab', { name: /iniciar sesión/i, selected: true }),
     ).toBeInTheDocument();
 
+    const loginUser = screen.getByLabelText(/usuario/i);
+    await user.type(loginUser, 'ana maria');
+    await user.click(screen.getByRole('button', { name: /^entrar$/i }));
+
+    expect(loginUser).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByText(/solo letras, números/i)).toBeInTheDocument();
+    expect(screen.getByText(/no puede quedar vacía/i)).toBeInTheDocument();
+
     act(() => {
       ctrl.emit({
         event: 'server.error',
@@ -84,7 +96,6 @@ describe('components/AuthPanel (T023)', () => {
       /usuario o contraseña incorrectos/i,
     );
 
-    await user.type(screen.getByLabelText(/usuario/i), 'ana');
     await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
 
     expect(
@@ -94,11 +105,52 @@ describe('components/AuthPanel (T023)', () => {
     expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
 
     await user.type(screen.getByLabelText(/usuario/i), 'carlos_2');
+    await user.type(screen.getByLabelText(/^contraseña$/i), '123');
+    await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
+    expect(screen.getByText(/las contraseñas no coinciden/i)).toBeInTheDocument();
+
     await user.click(screen.getByRole('tab', { name: /iniciar sesión/i }));
-    expect(screen.getByLabelText(/usuario/i)).toHaveValue('ana');
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('ana maria');
+    expect(screen.getByLabelText(/usuario/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByText(/solo letras, números/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'false',
+    );
+    expect(screen.queryByText(/no puede quedar vacía/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('carlos_2');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('123');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveAttribute(
+      'aria-invalid',
+      'false',
+    );
+    expect(
+      screen.queryByText(/las contraseñas no coinciden/i),
+    ).not.toBeInTheDocument();
   });
 
-  it('validates username and password onBlur and clears inline error once fixed', async () => {
+  it('validates fields onBlur and enforces length limits only in register', async () => {
     const user = userEvent.setup();
     const ctrl = createControlledTransport();
 
@@ -108,33 +160,61 @@ describe('components/AuthPanel (T023)', () => {
       </GameProvider>,
     );
 
-    const usernameInput = screen.getByLabelText(/usuario/i);
-    const passwordInput = screen.getByLabelText(/^contraseña$/i);
+    const loginUser = screen.getByLabelText(/usuario/i);
+    const loginPassword = screen.getByLabelText(/^contraseña$/i);
 
-    await user.type(usernameInput, 'ana maria');
+    await user.type(loginUser, 'ab');
     await user.tab();
+    expect(loginUser).toHaveAttribute('aria-invalid', 'false');
 
-    expect(usernameInput).toHaveAttribute('aria-invalid', 'true');
+    await user.type(loginPassword, '123');
+    await user.tab();
+    expect(loginPassword).toHaveAttribute('aria-invalid', 'false');
+
+    await user.clear(loginUser);
+    await user.type(loginUser, 'ana maria');
+    await user.tab();
+    expect(loginUser).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(/solo letras, números/i)).toBeInTheDocument();
 
-    await user.clear(usernameInput);
-    await user.type(usernameInput, 'a'.repeat(25));
+    await user.clear(loginUser);
+    await user.type(loginUser, 'ana_99');
+    expect(loginUser).toHaveAttribute('aria-invalid', 'false');
+
+    await user.clear(loginPassword);
+    await user.type(loginPassword, '   ');
+    await user.tab();
+    expect(loginPassword).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(/no puede quedar vacía/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+
+    const regUser = screen.getByLabelText(/usuario/i);
+    const regPassword = screen.getByLabelText(/^contraseña$/i);
+
+    await user.type(regUser, 'ab');
+    await user.tab();
+    expect(regUser).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(/entre 3 y 24 caracteres/i)).toBeInTheDocument();
 
-    await user.clear(usernameInput);
-    await user.type(usernameInput, 'ana_99');
-    expect(usernameInput).toHaveAttribute('aria-invalid', 'false');
+    await user.clear(regUser);
+    await user.type(regUser, 'a'.repeat(25));
+    expect(screen.getByText(/entre 3 y 24 caracteres/i)).toBeInTheDocument();
 
-    await user.type(passwordInput, '123');
+    await user.clear(regUser);
+    await user.type(regUser, 'ana_99');
+    expect(regUser).toHaveAttribute('aria-invalid', 'false');
+
+    await user.type(regPassword, '123');
     await user.tab();
-    expect(passwordInput).toHaveAttribute('aria-invalid', 'true');
+    expect(regPassword).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
 
-    await user.clear(passwordInput);
-    await user.type(passwordInput, 'x'.repeat(129));
+    await user.clear(regPassword);
+    await user.type(regPassword, 'x'.repeat(129));
     expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /entrar/i }));
+    await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
     expect(ctrl.sent).toHaveLength(0);
   });
 
@@ -151,13 +231,13 @@ describe('components/AuthPanel (T023)', () => {
       </div>,
     );
 
-    await user.type(screen.getByLabelText(/usuario/i), 'ab');
-    await user.type(screen.getByLabelText(/^contraseña$/i), '123{Enter}');
+    await user.type(screen.getByLabelText(/usuario/i), 'ana maria');
+    await user.type(screen.getByLabelText(/^contraseña$/i), '   {Enter}');
 
     expect(onNativeSubmit).not.toHaveBeenCalled();
     expect(ctrl.sent).toHaveLength(0);
-    expect(screen.getByText(/entre 3 y 24 caracteres/i)).toBeInTheDocument();
-    expect(screen.getByText(/entre 6 y 128 caracteres/i)).toBeInTheDocument();
+    expect(screen.getByText(/solo letras, números/i)).toBeInTheDocument();
+    expect(screen.getByText(/no puede quedar vacía/i)).toBeInTheDocument();
   });
 
   it('submits auth.login trimming username outer spaces while preserving spaces inside password', async () => {
@@ -204,6 +284,9 @@ describe('components/AuthPanel (T023)', () => {
       screen.queryByLabelText(/^confirmar contraseña$/i),
     ).not.toBeInTheDocument();
 
+    await user.type(screen.getByLabelText(/usuario/i), 'previo');
+    await user.type(screen.getByLabelText(/^contraseña$/i), 'clavevieja');
+
     await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
     await user.type(screen.getByLabelText(/usuario/i), 'carlos_1');
     await user.type(screen.getByLabelText(/^contraseña$/i), 'secreto123');
@@ -232,6 +315,24 @@ describe('components/AuthPanel (T023)', () => {
     expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
     expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
     expect(screen.getByText(/cuenta creada para carlos_1/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/usuario/i), 'carlos_1');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
+
+    await user.type(screen.getByLabelText(/^contraseña$/i), 'otra');
+    await user.click(screen.getByRole('button', { name: /^entrar$/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /usuario o contraseña incorrectos/i,
+    );
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+    expect(screen.getByLabelText(/usuario/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveValue('');
+    expect(screen.getByLabelText(/usuario/i)).toHaveAttribute(
+      'aria-invalid',
+      'false',
+    );
   });
 
   it('displays unicast server errors keeping username and clears them when typing', async () => {
@@ -334,5 +435,35 @@ describe('components/AuthPanel (T023)', () => {
       'type',
       'password',
     );
+  });
+
+  it('skips password visibility buttons during Tab keyboard navigation', async () => {
+    const user = userEvent.setup();
+    const ctrl = createControlledTransport();
+
+    render(
+      <GameProvider transport={ctrl.transport}>
+        <AuthPanel />
+      </GameProvider>,
+    );
+
+    const loginUsername = screen.getByLabelText(/usuario/i);
+    await user.click(loginUsername);
+    await user.tab();
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveFocus();
+
+    await user.tab();
+    expect(screen.getByRole('button', { name: /^entrar$/i })).toHaveFocus();
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+    await user.click(screen.getByLabelText(/usuario/i));
+    await user.tab();
+    expect(screen.getByLabelText(/^contraseña$/i)).toHaveFocus();
+
+    await user.tab();
+    expect(screen.getByLabelText(/^confirmar contraseña$/i)).toHaveFocus();
+
+    await user.tab();
+    expect(screen.getByRole('button', { name: /crear cuenta/i })).toHaveFocus();
   });
 });
