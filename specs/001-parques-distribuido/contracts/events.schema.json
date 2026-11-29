@@ -1,0 +1,877 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://parques-distribuido.local/contracts/events.schema.json",
+  "title": "Parqués Distribuido WebSocket Event Contracts",
+  "type": "object",
+  "$defs": {
+    "Color": {
+      "type": "string",
+      "enum": ["RED", "YELLOW", "BLUE", "GREEN"]
+    },
+    "Delivery": {
+      "type": "string",
+      "enum": ["unicast", "broadcast"]
+    },
+    "RoomStatus": {
+      "type": "string",
+      "enum": ["WAITING", "SYNCING", "INITIAL_ROLL", "IN_PROGRESS", "FINISHED"]
+    },
+    "TurnPhase": {
+      "type": "string",
+      "enum": ["WAIT_INITIAL_ROLL", "WAIT_ROLL", "WAIT_ACTION", "WAIT_CROWN_CHOICE"]
+    },
+    "ActionKind": {
+      "type": "string",
+      "enum": [
+        "JAIL_EXIT_ALL",
+        "JAIL_EXIT_ONE_AND_MOVE",
+        "MOVE_SUM",
+        "MOVE_SPLIT",
+        "MOVE_SINGLE",
+        "CROWN"
+      ]
+    },
+    "NodeId": {
+      "type": "string",
+      "pattern": "^(TRACK_(0[0-9]|[1-5][0-9]|6[0-7])|HOME_(RED|YELLOW|BLUE|GREEN)_[0-6]|JAIL_(RED|YELLOW|BLUE|GREEN)|META)$"
+    },
+    "MoveIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token_id", "to_node_id"],
+      "properties": {
+        "token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "to_node_id": { "$ref": "#/$defs/NodeId" }
+      }
+    },
+    "TokenSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant_id", "token_id", "color", "node_id", "steps_from_salida"],
+      "properties": {
+        "participant_id": { "type": "string", "minLength": 1 },
+        "token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "color": { "$ref": "#/$defs/Color" },
+        "node_id": { "$ref": "#/$defs/NodeId" },
+        "steps_from_salida": { "type": "integer", "minimum": -1, "maximum": 71 }
+      }
+    },
+    "MovedTokenRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant_id", "token_id", "color", "from_node_id", "to_node_id", "steps_from_salida"],
+      "properties": {
+        "participant_id": { "type": "string", "minLength": 1 },
+        "token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "color": { "$ref": "#/$defs/Color" },
+        "from_node_id": { "$ref": "#/$defs/NodeId" },
+        "to_node_id": { "$ref": "#/$defs/NodeId" },
+        "steps_from_salida": { "type": "integer", "minimum": 0, "maximum": 71 }
+      }
+    },
+    "CaptureRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["victim_participant_id", "victim_token_id", "victim_color", "sent_from_node_id", "sent_to_node_id"],
+      "properties": {
+        "victim_participant_id": { "type": "string", "minLength": 1 },
+        "victim_token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "victim_color": { "$ref": "#/$defs/Color" },
+        "sent_from_node_id": { "$ref": "#/$defs/NodeId" },
+        "sent_to_node_id": { "$ref": "#/$defs/NodeId" }
+      }
+    },
+    "PlannedStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token_id", "from_node_id", "to_node_id", "steps"],
+      "properties": {
+        "token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "from_node_id": { "$ref": "#/$defs/NodeId" },
+        "to_node_id": { "$ref": "#/$defs/NodeId" },
+        "steps": { "type": "integer", "minimum": 0, "maximum": 12 }
+      }
+    },
+    "ParticipantInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant_id", "display_name", "is_bot", "color", "connection_status"],
+      "properties": {
+        "participant_id": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string", "minLength": 1 },
+        "is_bot": { "type": "boolean" },
+        "color": { "oneOf": [{ "$ref": "#/$defs/Color" }, { "type": "null" }] },
+        "connection_status": { "type": "string", "enum": ["CONNECTED", "DISCONNECTED"] }
+      }
+    },
+    "EmptyObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "ClientToServerEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "payload"],
+      "properties": {
+        "event": {
+          "type": "string",
+          "enum": [
+            "auth.register",
+            "auth.login",
+            "auth.logout",
+            "room.join",
+            "room.leave",
+            "room.select_color",
+            "room.add_bot",
+            "room.remove_bot",
+            "room.start_match",
+            "time.sync_client_time",
+            "match.roll_initial",
+            "match.roll_dice",
+            "match.move_token",
+            "match.jail_choice",
+            "match.crown_token",
+            "stats.query"
+          ]
+        },
+        "request_id": { "type": ["string", "null"] },
+        "session_token": { "type": ["string", "null"] },
+        "room_id": { "type": ["string", "null"], "enum": ["global", null] },
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "event": { "enum": ["auth.register", "auth.login"] } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["username", "password"],
+                "properties": {
+                  "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_-]+$" },
+                  "password": { "type": "string", "minLength": 6, "maxLength": 128 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "auth.logout" } } },
+          "then": {
+            "required": ["session_token"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "payload": { "$ref": "#/$defs/EmptyObject" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "enum": ["room.join", "room.leave", "room.start_match", "match.roll_initial", "match.roll_dice"]
+              }
+            }
+          },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": { "$ref": "#/$defs/EmptyObject" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "room.select_color" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["color"],
+                "properties": {
+                  "color": { "$ref": "#/$defs/Color" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "room.add_bot" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "color": { "$ref": "#/$defs/Color" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "room.remove_bot" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["participant_id"],
+                "properties": {
+                  "participant_id": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "time.sync_client_time" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sync_id", "client_time_ms"],
+                "properties": {
+                  "sync_id": { "type": "string", "minLength": 1 },
+                  "client_time_ms": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.move_token" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["moves"],
+                "properties": {
+                  "moves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "items": { "$ref": "#/$defs/MoveIntent" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.jail_choice" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["choice"],
+                "properties": {
+                  "choice": { "type": "string", "enum": ["EXIT_ALL", "EXIT_ONE_AND_MOVE"] },
+                  "move": { "$ref": "#/$defs/MoveIntent" }
+                },
+                "if": { "properties": { "choice": { "const": "EXIT_ONE_AND_MOVE" } } },
+                "then": { "required": ["move"] },
+                "else": { "not": { "required": ["move"] } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.crown_token" } } },
+          "then": {
+            "required": ["session_token", "room_id"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "room_id": { "const": "global" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["token_id"],
+                "properties": {
+                  "token_id": { "type": "integer", "minimum": 0, "maximum": 3 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "stats.query" } } },
+          "then": {
+            "required": ["session_token"],
+            "properties": {
+              "session_token": { "type": "string", "minLength": 1 },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "target_username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_-]+$" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ServerToClientEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "delivery", "timestamp_ms", "payload"],
+      "properties": {
+        "event": {
+          "type": "string",
+          "enum": [
+            "auth.registered",
+            "auth.authenticated",
+            "auth.logged_out",
+            "time.sync_request",
+            "time.sync_adjustment",
+            "match.move_recommendation",
+            "stats.response",
+            "server.error",
+            "room.state_updated",
+            "match.started",
+            "match.initial_roll_result",
+            "match.turn_changed",
+            "match.dice_rolled",
+            "match.board_updated",
+            "match.player_disconnected",
+            "match.finished"
+          ]
+        },
+        "delivery": { "$ref": "#/$defs/Delivery" },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "room_id": { "type": ["string", "null"], "enum": ["global", null] },
+        "request_id": { "type": ["string", "null"] },
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "enum": [
+                  "auth.registered",
+                  "auth.authenticated",
+                  "auth.logged_out",
+                  "time.sync_request",
+                  "time.sync_adjustment",
+                  "match.move_recommendation",
+                  "stats.response",
+                  "server.error"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": { "delivery": { "const": "unicast" } }
+          },
+          "else": {
+            "required": ["room_id"],
+            "properties": { "delivery": { "const": "broadcast" }, "room_id": { "const": "global" } }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "auth.registered" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["user_id", "username"],
+                "properties": {
+                  "user_id": { "type": "string", "minLength": 1 },
+                  "username": { "type": "string", "minLength": 3, "maxLength": 24 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "auth.authenticated" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["session_token", "user_id", "username"],
+                "properties": {
+                  "session_token": { "type": "string", "minLength": 1 },
+                  "user_id": { "type": "string", "minLength": 1 },
+                  "username": { "type": "string", "minLength": 3, "maxLength": 24 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "auth.logged_out" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["username"],
+                "properties": {
+                  "username": { "type": "string", "minLength": 3, "maxLength": 24 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "time.sync_request" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sync_id", "server_t0_ms"],
+                "properties": {
+                  "sync_id": { "type": "string", "minLength": 1 },
+                  "server_t0_ms": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "time.sync_adjustment" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sync_id", "offset_ms", "synced_epoch_ms", "rtt_ms"],
+                "properties": {
+                  "sync_id": { "type": "string", "minLength": 1 },
+                  "offset_ms": { "type": "integer" },
+                  "synced_epoch_ms": { "type": "integer", "minimum": 0 },
+                  "rtt_ms": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.move_recommendation" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["recommendation_id", "dice", "action_kind", "suggested_moves", "justification"],
+                "properties": {
+                  "recommendation_id": { "type": "string", "minLength": 1 },
+                  "dice": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": { "type": "integer", "minimum": 1, "maximum": 6 }
+                  },
+                  "action_kind": { "$ref": "#/$defs/ActionKind" },
+                  "suggested_moves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "items": { "$ref": "#/$defs/PlannedStep" }
+                  },
+                  "justification": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "stats.response" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["personal_history", "leaderboard", "target_probability"],
+                "properties": {
+                  "personal_history": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["match_id", "ended_at_ms", "color", "outcome", "winner_name", "tokens_in_meta"],
+                      "properties": {
+                        "match_id": { "type": "string", "minLength": 1 },
+                        "ended_at_ms": { "type": "integer", "minimum": 0 },
+                        "color": { "$ref": "#/$defs/Color" },
+                        "outcome": { "type": "string", "enum": ["WON", "LOST", "DISCONNECTED"] },
+                        "winner_name": { "type": "string", "minLength": 1 },
+                        "tokens_in_meta": { "type": "integer", "minimum": 0, "maximum": 4 }
+                      }
+                    }
+                  },
+                  "leaderboard": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["username", "matches_won", "matches_played", "win_rate_pct"],
+                      "properties": {
+                        "username": { "type": "string", "minLength": 1 },
+                        "matches_won": { "type": "integer", "minimum": 0 },
+                        "matches_played": { "type": "integer", "minimum": 0 },
+                        "win_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+                      }
+                    }
+                  },
+                  "target_probability": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["username", "matches_played", "matches_won", "win_probability_pct", "has_history"],
+                    "properties": {
+                      "username": { "type": "string", "minLength": 1 },
+                      "matches_played": { "type": "integer", "minimum": 0 },
+                      "matches_won": { "type": "integer", "minimum": 0 },
+                      "win_probability_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+                      "has_history": { "type": "boolean" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "server.error" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "message"],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "INVALID_PAYLOAD",
+                      "UNAUTHENTICATED",
+                      "INVALID_CREDENTIALS",
+                      "USERNAME_TAKEN",
+                      "USER_NOT_FOUND",
+                      "ROOM_LOCKED",
+                      "ROOM_FULL",
+                      "ALREADY_IN_ROOM",
+                      "COLOR_TAKEN",
+                      "FORBIDDEN_NOT_HOST",
+                      "NOT_ENOUGH_PLAYERS",
+                      "COLOR_REQUIRED",
+                      "NOT_YOUR_TURN",
+                      "INVALID_PHASE",
+                      "ILLEGAL_MOVE"
+                    ]
+                  },
+                  "message": { "type": "string", "minLength": 1 },
+                  "related_event": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "room.state_updated" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "locked", "host_user_id", "participants"],
+                "properties": {
+                  "status": { "$ref": "#/$defs/RoomStatus" },
+                  "locked": { "type": "boolean" },
+                  "host_user_id": { "type": ["string", "null"] },
+                  "participants": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": { "$ref": "#/$defs/ParticipantInfo" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.started" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["match_id", "started_at_ms", "phase", "turn_order", "tokens_snapshot"],
+                "properties": {
+                  "match_id": { "type": "string", "minLength": 1 },
+                  "started_at_ms": { "type": "integer", "minimum": 0 },
+                  "phase": { "const": "INITIAL_ROLL" },
+                  "turn_order": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "type": "string" } },
+                  "tokens_snapshot": {
+                    "type": "array",
+                    "minItems": 8,
+                    "maxItems": 16,
+                    "items": { "$ref": "#/$defs/TokenSnapshot" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.initial_roll_result" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "participant_id",
+                  "display_name",
+                  "dice",
+                  "total",
+                  "tie_break_round",
+                  "pending_participants",
+                  "winner_participant_id"
+                ],
+                "properties": {
+                  "participant_id": { "type": "string", "minLength": 1 },
+                  "display_name": { "type": "string", "minLength": 1 },
+                  "dice": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": { "type": "integer", "minimum": 1, "maximum": 6 }
+                  },
+                  "total": { "type": "integer", "minimum": 2, "maximum": 12 },
+                  "tie_break_round": { "type": "integer", "minimum": 0 },
+                  "pending_participants": { "type": "array", "items": { "type": "string" } },
+                  "winner_participant_id": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.turn_changed" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "active_participant_id",
+                  "active_color",
+                  "turn_phase",
+                  "turn_deadline_ms",
+                  "jail_attempts_left",
+                  "consecutive_pairs",
+                  "reason",
+                  "notice_text"
+                ],
+                "properties": {
+                  "active_participant_id": { "type": "string", "minLength": 1 },
+                  "active_color": { "$ref": "#/$defs/Color" },
+                  "turn_phase": { "$ref": "#/$defs/TurnPhase" },
+                  "turn_deadline_ms": { "type": ["integer", "null"], "minimum": 0 },
+                  "jail_attempts_left": { "type": "integer", "minimum": 0, "maximum": 3 },
+                  "consecutive_pairs": { "type": "integer", "minimum": 0, "maximum": 3 },
+                  "reason": {
+                    "type": "string",
+                    "enum": ["INITIAL_WINNER", "NORMAL", "PAIRS_RETAIN", "NO_LEGAL_MOVES", "TIMEOUT", "DISCONNECT"]
+                  },
+                  "notice_text": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.dice_rolled" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "participant_id",
+                  "is_bot",
+                  "dice",
+                  "is_pair",
+                  "consecutive_pairs",
+                  "jail_attempts_left",
+                  "has_legal_moves",
+                  "turn_phase",
+                  "notice_text"
+                ],
+                "properties": {
+                  "participant_id": { "type": "string", "minLength": 1 },
+                  "is_bot": { "type": "boolean" },
+                  "dice": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": { "type": "integer", "minimum": 1, "maximum": 6 }
+                  },
+                  "is_pair": { "type": "boolean" },
+                  "consecutive_pairs": { "type": "integer", "minimum": 0, "maximum": 3 },
+                  "jail_attempts_left": { "type": "integer", "minimum": 0, "maximum": 3 },
+                  "has_legal_moves": { "type": "boolean" },
+                  "turn_phase": { "$ref": "#/$defs/TurnPhase" },
+                  "notice_text": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.board_updated" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "actor_participant_id",
+                  "is_bot",
+                  "action_kind",
+                  "moved_tokens",
+                  "captures",
+                  "tokens_snapshot",
+                  "notice_text"
+                ],
+                "properties": {
+                  "actor_participant_id": { "type": "string", "minLength": 1 },
+                  "is_bot": { "type": "boolean" },
+                  "action_kind": { "$ref": "#/$defs/ActionKind" },
+                  "moved_tokens": { "type": "array", "items": { "$ref": "#/$defs/MovedTokenRecord" } },
+                  "captures": { "type": "array", "items": { "$ref": "#/$defs/CaptureRecord" } },
+                  "tokens_snapshot": {
+                    "type": "array",
+                    "minItems": 4,
+                    "maxItems": 16,
+                    "items": { "$ref": "#/$defs/TokenSnapshot" }
+                  },
+                  "notice_text": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.player_disconnected" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "disconnected_participant_id",
+                  "display_name",
+                  "removed_tokens",
+                  "new_host_user_id",
+                  "remaining_active_count",
+                  "notice_text"
+                ],
+                "properties": {
+                  "disconnected_participant_id": { "type": "string", "minLength": 1 },
+                  "display_name": { "type": "string", "minLength": 1 },
+                  "removed_tokens": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["token_id", "from_node_id"],
+                      "properties": {
+                        "token_id": { "type": "integer", "minimum": 0, "maximum": 3 },
+                        "from_node_id": { "$ref": "#/$defs/NodeId" }
+                      }
+                    }
+                  },
+                  "new_host_user_id": { "type": ["string", "null"] },
+                  "remaining_active_count": { "type": "integer", "minimum": 0, "maximum": 3 },
+                  "notice_text": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "event": { "const": "match.finished" } } },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "match_id",
+                  "winner_participant_id",
+                  "winner_name",
+                  "winner_color",
+                  "finish_reason",
+                  "summary",
+                  "room_unlocked"
+                ],
+                "properties": {
+                  "match_id": { "type": "string", "minLength": 1 },
+                  "winner_participant_id": { "type": "string", "minLength": 1 },
+                  "winner_name": { "type": "string", "minLength": 1 },
+                  "winner_color": { "$ref": "#/$defs/Color" },
+                  "finish_reason": { "type": "string", "enum": ["FOUR_TOKENS_META", "DEFAULT_DISCONNECT"] },
+                  "summary": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["participant_id", "display_name", "color", "is_bot", "tokens_in_meta", "captures_made", "final_status"],
+                      "properties": {
+                        "participant_id": { "type": "string", "minLength": 1 },
+                        "display_name": { "type": "string", "minLength": 1 },
+                        "color": { "$ref": "#/$defs/Color" },
+                        "is_bot": { "type": "boolean" },
+                        "tokens_in_meta": { "type": "integer", "minimum": 0, "maximum": 4 },
+                        "captures_made": { "type": "integer", "minimum": 0 },
+                        "final_status": { "type": "string", "enum": ["WON", "LOST", "DISCONNECTED"] }
+                      }
+                    }
+                  },
+                  "room_unlocked": { "const": true }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

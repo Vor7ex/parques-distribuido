@@ -212,14 +212,21 @@ calcula la probabilidad de victoria solicitada.
   movimiento dentro de los 60 segundos asignados? Al vencer el tiempo límite, el sistema pasa
   automáticamente el turno al siguiente participante a su derecha sin ejecutar jugadas automáticas y
   notifica el cambio de turno a toda la sala.
+- ¿Qué ocurre si en el lanzamiento inicial de desempate dos o más jugadores obtienen la misma
+  puntuación máxima? Únicamente los participantes empatados repiten el lanzamiento de 2 dados en
+  rondas sucesivas hasta obtener un ganador único del primer turno.
+- ¿Qué ocurre si en un turno regular ni la suma de ambos dados ni la división entre dos fichas es
+  legal, pero uno de los dos dados sí tiene un movimiento válido? El sistema permite mover ese
+  único dado válido y aplica la regla de retención (si hubo pares) o paso de turno correspondiente.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: El sistema DEBE permitir a los usuarios registrarse con un nombre de usuario único y
-  una contraseña, protegiendo las credenciales de forma irreversible y exigiendo autenticación
-  válida antes de acceder a una sala o consultar estadísticas (ERS: RF-01, RNF-01).
+- **FR-001**: El sistema DEBE permitir a los usuarios registrarse con un nombre de usuario único
+  (insensible a mayúsculas, de 3 a 24 caracteres válidos) y una contraseña (de 6 a 128 caracteres),
+  protegiendo las credenciales de forma irreversible y exigiendo autenticación válida antes de
+  acceder a una sala o consultar estadísticas (ERS: RF-01, RNF-01).
 - **FR-002**: El sistema DEBE gestionar una única sala global activa a la vez para entre 2 y 4
   participantes (humanos o Bots), asignando el rol de anfitrión al primer jugador humano en
   ingresar (y reasignándolo al siguiente jugador humano en orden de llegada si el anfitrión abandona
@@ -230,25 +237,28 @@ calcula la probabilidad de victoria solicitada.
 - **FR-003**: El sistema DEBE alinear las referencias temporales de todos los participantes
   conectados al iniciar cada partida para garantizar el ordenamiento temporal consistente de los
   eventos del juego (ERS: RF-03).
-- **FR-004**: El sistema DEBE determinar el primer turno mediante el lanzamiento inicial de dados
-  (mayor puntuación inicia), rotar los turnos hacia la derecha, habilitar únicamente las acciones
-  del participante en turno mientras bloquea a los demás participantes y aplicar un límite de 60
-  segundos por turno tras el cual, si no hubo acción completada, pasa el turno automáticamente al
-  siguiente participante sin ejecutar jugadas automáticas (ERS: RF-04).
+- **FR-004**: El sistema DEBE determinar el primer turno mediante un lanzamiento inicial de 2 dados
+  (mayor puntuación inicia; ante empate en el puntaje máximo, únicamente los empatados relanzan 2
+  dados hasta obtener ganador único), rotar los turnos hacia la derecha, habilitar únicamente las
+  acciones del participante en turno mientras bloquea a los demás participantes y aplicar un límite
+  de 60 segundos por turno tras el cual, si no hubo acción completada, pasa el turno automáticamente
+  al siguiente participante sin ejecutar jugadas automáticas (ERS: RF-04).
 - **FR-005**: El sistema DEBE iniciar todas las fichas (4 por jugador) en la cárcel respectiva y
   aplicar las siguientes reglas de salida por pares (presadas):
   - Cuando un participante tenga sus 4 fichas en la cárcel, dispone de hasta 3 intentos en su turno;
-    al obtener pares, salen las 4 fichas a su casilla de Salida y repite turno lanzando de nuevo.
+    al obtener pares, salen automáticamente las 4 fichas a su casilla de Salida y repite turno
+    lanzando de nuevo.
   - Cuando tenga 3 fichas en la cárcel (y 1 fuera), en su único lanzamiento regular si obtiene pares
-    puede sacar las 3 fichas a su casilla de Salida y conserva el turno.
+    la única acción de salida aplicable es sacar las 3 fichas a su casilla de Salida y repetir turno.
   - Cuando tenga 1 o 2 fichas en la cárcel (y las restantes fuera), en su único lanzamiento regular
     si obtiene pares puede elegir: (a) sacar todas las fichas disponibles en la cárcel (1 o 2) a su
     casilla de Salida y repetir turno, o (b) sacar 1 ficha de la cárcel a Salida y mover otra ficha
     en juego el valor de un solo dado (conservando el turno por haber obtenido pares) (ERS: RF-05).
 - **FR-006**: El sistema DEBE generar todos los lanzamientos de 2 dados de forma centralizada fuera
   del control del jugador, permitir mover 1 ficha con la suma secuencial o dividir los dos dados
-  entre 2 fichas distintas, y validar que cada casilla destino corresponda al conteo exacto de
-  casillas (ERS: RF-06, RNF-01).
+  entre 2 fichas distintas, permitir mover un único dado cuando no exista ninguna jugada legal que
+  aproveche ambos dados simultáneamente y validar que cada casilla destino corresponda al conteo
+  exacto de casillas (ERS: RF-06, RNF-01).
 - **FR-007**: El sistema DEBE retener el turno del jugador únicamente cuando obtenga pares y otorgar
   el derecho de retirar/coronar directamente del juego una ficha elegida por el jugador al lograr 3
   pares consecutivos en el mismo turno (ERS: RF-07).
@@ -280,9 +290,10 @@ calcula la probabilidad de victoria solicitada.
   exclusivamente mediante sus acciones de juego en el tablero y avisos visibles de turno y jugada,
   sin chat libre ni mensajes adicionales (ERS: RF-12).
 - **FR-013**: El sistema DEBE permitir a los usuarios autenticados consultar de forma privada el
-  historial de sus últimas partidas, la tabla de clasificación global (leaderboard) con los mayores
-  ganadores y el cálculo de probabilidad de victoria de un jugador específico basado en su historial
-  de partidas jugadas frente a ganadas (ERS: RF-13).
+  historial de hasta sus últimas 10 partidas concluidas, la tabla de clasificación global
+  (leaderboard) con el Top 10 de jugadores con más victorias y el cálculo de probabilidad de
+  victoria de un jugador específico basado en su historial de partidas jugadas frente a ganadas
+  (ERS: RF-13).
 - **FR-014**: El sistema DEBE diferenciar la visibilidad de toda respuesta emitida tras acciones de
   usuario: entregar de forma privada al usuario solicitante los resultados de sesión personal,
   errores de validación, recomendaciones de turno y consultas estadísticas, y compartir con todos
