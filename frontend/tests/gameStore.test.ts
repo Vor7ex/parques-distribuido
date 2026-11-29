@@ -581,4 +581,323 @@ describe('state/gameStore (T017–T018)', () => {
     expect(typeof result.current.state.clockOffsetMs).toBe('number');
     expect(result.current.state.lastError).toBeNull();
   });
+
+  it('resets initialRolls cleanly when a tie-break round starts', () => {
+    let state = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 100,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-tie',
+          started_at_ms: 100,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'u-2'],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 1, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 2, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 3, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 0, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 1, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 2, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 3, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+          ],
+        },
+      },
+    });
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          dice: [3, 3],
+          total: 6,
+          tie_break_round: 0,
+          pending_participants: ['u-2'],
+          winner_participant_id: null,
+        },
+      },
+    });
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-2',
+          display_name: 'luis',
+          dice: [3, 3],
+          total: 6,
+          tie_break_round: 1,
+          pending_participants: ['u-1', 'u-2'],
+          winner_participant_id: null,
+        },
+      },
+    });
+
+    expect(state.match.initialRolls).toEqual({});
+    expect(state.match.pendingInitialIds).toEqual(['u-1', 'u-2']);
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 130,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          dice: [6, 5],
+          total: 11,
+          tie_break_round: 1,
+          pending_participants: ['u-2'],
+          winner_participant_id: null,
+        },
+      },
+    });
+
+    expect(Object.keys(state.match.initialRolls)).toEqual(['u-1']);
+    expect(state.match.initialRolls['u-1']).toEqual({
+      dice: [6, 5],
+      total: 11,
+      round: 1,
+    });
+  });
+
+  it('resets finished summary, dice, recommendation, and initial rolls when a second match starts', () => {
+    let state = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.finished',
+        delivery: 'broadcast',
+        timestamp_ms: 200,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-1',
+          winner_participant_id: 'u-1',
+          winner_name: 'ana',
+          winner_color: 'RED',
+          finish_reason: 'FOUR_TOKENS_META',
+          summary: [
+            { participant_id: 'u-1', display_name: 'ana', color: 'RED', is_bot: false, tokens_in_meta: 4, captures_made: 1, final_status: 'WON' },
+            { participant_id: 'u-2', display_name: 'luis', color: 'YELLOW', is_bot: false, tokens_in_meta: 2, captures_made: 0, final_status: 'LOST' },
+          ],
+          room_unlocked: true,
+        },
+      },
+    });
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 300,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-2',
+          started_at_ms: 300,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'u-2'],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 1, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 2, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 3, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 0, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 1, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 2, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 3, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+          ],
+        },
+      },
+    });
+
+    expect(state.match.matchId).toBe('m-2');
+    expect(state.match.finished).toBeNull();
+    expect(state.match.activeParticipantId).toBeNull();
+    expect(state.match.pendingDice).toBeNull();
+    expect(state.match.initialRolls).toEqual({});
+    expect(state.recommendation).toBeNull();
+  });
+
+  it('preserves lastError across unrelated broadcasts and clears it on room update or new sendEvent', () => {
+    const withError = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'server.error',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: {
+          code: 'NOT_YOUR_TURN',
+          message: 'No es tu turno.',
+          related_event: 'match.roll_dice',
+        },
+      },
+    });
+
+    const afterTurnBroadcast = gameReducer(withError, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-2',
+          active_color: 'YELLOW',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: null,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de luis.',
+        },
+      },
+    });
+    expect(afterTurnBroadcast.lastError?.code).toBe('NOT_YOUR_TURN');
+
+    const afterRoomUpdate = gameReducer(afterTurnBroadcast, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'room.state_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          status: 'WAITING',
+          locked: false,
+          host_user_id: 'u-1',
+          participants: [],
+        },
+      },
+    });
+    expect(afterRoomUpdate.lastError).toBeNull();
+  });
+
+  it('throws on protected sendEvent without active session and sends nothing', () => {
+    const fake = createFakeTransport();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(GameProvider, { transport: fake.transport, children });
+
+    const { result } = renderHook(() => useGameStore(), { wrapper });
+
+    expect(() =>
+      act(() => {
+        result.current.sendEvent('room.join', {});
+      }),
+    ).toThrow(/sesión activa/i);
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it('ignores time.sync_request without session and resets clockOffsetMs on auth.logged_out', () => {
+    const fake = createFakeTransport();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(GameProvider, { transport: fake.transport, children });
+
+    const { result } = renderHook(() => useGameStore(), { wrapper });
+
+    act(() => {
+      fake.emit({
+        event: 'time.sync_request',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        room_id: 'global',
+        payload: { sync_id: 's-anon', server_t0_ms: 100 },
+      });
+    });
+    expect(fake.sent).toHaveLength(0);
+
+    act(() => {
+      fake.emit({
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 110,
+        payload: { session_token: 'tok-1', user_id: 'u-1', username: 'ana' },
+      });
+      fake.emit({
+        event: 'time.sync_adjustment',
+        delivery: 'unicast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          sync_id: 's-1',
+          offset_ms: 75,
+          synced_epoch_ms: 195,
+          rtt_ms: 10,
+        },
+      });
+    });
+    expect(result.current.state.clockOffsetMs).toBe(75);
+
+    act(() => {
+      fake.emit({
+        event: 'auth.logged_out',
+        delivery: 'unicast',
+        timestamp_ms: 130,
+        payload: { username: 'ana' },
+      });
+    });
+    expect(result.current.state.clockOffsetMs).toBe(0);
+    expect(result.current.state.session).toBeNull();
+  });
+
+  it('preserves session, room, and tokens across connection status transitions', () => {
+    let state = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: { session_token: 'tok-1', user_id: 'u-1', username: 'ana' },
+      },
+    });
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-1',
+          started_at_ms: 110,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'u-2'],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 1, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 2, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 3, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 0, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 1, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 2, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+            { participant_id: 'u-2', token_id: 3, color: 'YELLOW', node_id: 'JAIL_YELLOW', steps_from_salida: -1 },
+          ],
+        },
+      },
+    });
+
+    state = gameReducer(state, { type: 'CONNECTION_CHANGED', status: 'error' });
+    expect(state.connectionStatus).toBe('error');
+    expect(state.session?.username).toBe('ana');
+    expect(state.match.tokens).toHaveLength(8);
+
+    state = gameReducer(state, { type: 'CONNECTION_CHANGED', status: 'connected' });
+    expect(state.connectionStatus).toBe('connected');
+    expect(state.match.tokens).toHaveLength(8);
+  });
 });
