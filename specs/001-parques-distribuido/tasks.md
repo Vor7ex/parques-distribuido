@@ -33,8 +33,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Backend (Desarrollador Backend — Python)
 
-- [ ] T001 Backend: Crear estructura de paquetes `backend/src/` (`network/`, `domain/`, `sync/`, `ai/`, `repositories/`, `services/`) y `backend/tests/` (`unit/`, `integration/`, `contract/`) con archivo inicial en `backend/src/__init__.py`
-- [ ] T002 [P] Backend: Crear archivos de dependencias y configuración base (`host`, `port`, ruta SQLite y timeout 60s) en `backend/requirements.txt`, `backend/requirements-dev.txt` y `backend/src/config.py`
+- [X] T001 Backend: Crear estructura de paquetes `backend/src/` (`network/`, `domain/`, `sync/`, `ai/`, `repositories/`, `services/`) y `backend/tests/` (`unit/`, `integration/`, `contract/`) con archivo inicial en `backend/src/__init__.py`
+- [X] T002 [P] Backend: Crear archivos de dependencias y configuración base (`host`, `port`, ruta SQLite y timeout 60s) en `backend/requirements.txt`, `backend/requirements-dev.txt` y `backend/src/config.py`
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
