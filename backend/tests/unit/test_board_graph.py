@@ -208,3 +208,39 @@ def test_overshoot_meta_invalid_starts_and_capture_immunity() -> None:
     assert graph.can_capture_on("HOME_RED_0") is False
     assert graph.can_capture_on("JAIL_RED") is False
     assert graph.can_capture_on("META") is False
+
+
+def test_multistep_advance_crosses_bifurcation_and_ring_wrap() -> None:
+    """Multi-step advance enters own HOME_LANE at tip SEGURO while rivals stay on the ring and wraps 67->00."""
+    graph = BoardGraph()
+
+    assert graph.advance("TRACK_61", PlayerColor.RED, 4) == "HOME_RED_1"
+    assert graph.advance("TRACK_61", PlayerColor.YELLOW, 4) == "TRACK_65"
+    assert graph.advance("TRACK_66", PlayerColor.BLUE, 3) == "TRACK_01"
+
+
+def test_advance_boundary_inputs_and_unknown_node_errors() -> None:
+    """advance handles steps=0, rejects negative steps, and get_node rejects unknown node IDs."""
+    graph = BoardGraph()
+
+    assert graph.advance("TRACK_10", PlayerColor.RED, 0) == "TRACK_10"
+    with pytest.raises(ValueError):
+        graph.advance("TRACK_10", PlayerColor.RED, -1)
+    with pytest.raises(KeyError):
+        graph.get_node("UNKNOWN_NODE")
+
+
+def test_create_initial_tokens_builds_four_jailed_tokens() -> None:
+    """create_initial_tokens produces 4 Token entities in JAIL_<COLOR> per data-model.md."""
+    from src.domain.entities import Token
+
+    graph = BoardGraph()
+    for color in PlayerColor:
+        tokens = graph.create_initial_tokens(color)
+        assert len(tokens) == 4
+        assert all(isinstance(t, Token) for t in tokens)
+        assert [t.token_id for t in tokens] == [0, 1, 2, 3]
+        assert all(t.owner_color is color for t in tokens)
+        assert all(t.node_id == f"JAIL_{color.value}" for t in tokens)
+        assert all(t.steps_from_salida == -1 for t in tokens)
+        assert all(t.is_finished is False for t in tokens)
