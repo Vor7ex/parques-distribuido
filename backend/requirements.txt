@@ -1,5 +1,6 @@
 # Runtime dependencies for Sistema de Parqués Distribuido (Backend).
-# Core server relies strictly on the Python >= 3.11 standard library
-# (socket, threading, hashlib, secrets, json, sqlite3, uuid, time, pathlib).
+# Core concurrency/transport uses Python >= 3.11 standard library (socket, threading,
+# hashlib, secrets, json, sqlite3, uuid, time, pathlib), plus Sans-I/O RFC 6455 framing:
+websockets>=15.0
 # Optional PostgreSQL adapter (RD-01):
 # psycopg[binary]>=3.2

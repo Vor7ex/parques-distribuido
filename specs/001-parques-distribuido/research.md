@@ -12,7 +12,7 @@
 - **Alternatives considered**:
   - *Socket TCP crudo sin framing WebSocket*: Rechazado porque viola `RD-02` (cliente estrictamente en navegador web) al no poder conectarse directamente desde React.
   - *FastAPI / Socket.IO*: Rechazado porque abstrae el manejo directo de hilos y sockets exigido por la asignatura e introduce dependencia pesada innecesaria.
-  - *`websockets` (asyncio)*: Descartado como base principal porque reemplaza el modelo explícito de hilos por cliente (`threading.Thread` + `socket`) por un event loop único.
+  - *`websockets` (asyncio)*: Descartado como servidor principal porque reemplaza el modelo explícito de hilos por cliente (`threading.Thread` + `socket`) por un event loop único; en su lugar, `websocket_framing.py` envuelve cada `socket` aceptado con `websockets.sync.server.ServerConnection` (implementación síncrona basada en hilos, sin `asyncio`) conservando `accept()` y un `ClientThread` propio por jugador.
 
 ## 2. Stack del Frontend Web (`IE-01`, `RD-02`, `RNF-03`)
 
