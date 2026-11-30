@@ -11,9 +11,11 @@ Cliente-Servidor desacoplada por eventos: un **backend autoritativo en Python** 
 Sockets TCP/IP (WebSocket RFC 6455)** con semáforo de turnos, sincronización de relojes mediante
 **Algoritmo de Berkeley**, un **grafo dirigido con listas de adyacencia** de 101 nodos (`68`
 externas + `28` en 4 pasillos + `4` cárceles + `1` `META` central), recomendador heurístico
-justificado, Bots autónomos y persistencia desacoplada vía patrón Repository; y un **frontend web en
-React + TypeScript** que renderiza el tablero SVG interactivo, envía eventos de carga mínima y
-procesa respuestas clasificadas explícitamente como `unicast` y `broadcast`.
+justificado, Bots autónomos, persistencia desacoplada vía patrón Repository y manejo centralizado
+de errores mediante **Global Exception Handler + Domain Exceptions** (`DomainError` → `server.error`
+por `unicast`); y un **frontend web en React + TypeScript** que renderiza el tablero SVG
+interactivo, envía eventos de carga mínima y procesa respuestas clasificadas explícitamente como
+`unicast` y `broadcast`.
 
 ## Technical Context
 
@@ -90,10 +92,11 @@ backend/
 │   ├── config.py                  # Host, puerto, ruta BD, timeout 60s
 │   ├── network/
 │   │   ├── websocket_framing.py   # Handshake RFC 6455 + encode/decode JSON sobre socket TCP
-│   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock
-│   │   └── dispatcher.py          # Enrutamiento explícito unicast / broadcast y validación de schema
+│   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock para caídas de red
+│   │   └── dispatcher.py          # Global Exception Handler (try/except DomainError/schema/Exception -> server.error unicast) y enrutamiento broadcast
 │   ├── domain/
 │   │   ├── enums.py               # PlayerColor, RoomStatus, TurnPhase, NodeType, ErrorCode
+│   │   ├── exceptions.py          # DomainError(code: ErrorCode, message: str) para invariantes y reglas de negocio
 │   │   ├── board_graph.py         # Grafo dirigido de 101 nodos y listas de adyacencia por color
 │   │   ├── entities.py            # Token, Participant, GameRoom, MatchRecord
 │   │   ├── rules_engine.py        # Reglas deterministas (cárcel, pares, suma/división, capturas, 3 pares, meta)
@@ -105,7 +108,7 @@ backend/
 │   │   └── bot_player.py          # Ejecución autónoma de turno Bot y avisos (RF-12)
 │   ├── repositories/
 │   │   ├── base.py                # Protocol/ABC UserRepository y MatchRepository (RD-01)
-│   │   ├── sqlite_repo.py         # Implementación SQLite portable por defecto
+│   │   ├── sqlite_repo.py         # Implementación SQLite portable (traduce errores técnicos de BD a DomainError)
 │   │   └── memory_repo.py         # Implementación en memoria para pruebas rápidas
 │   └── services/
 │       ├── auth_service.py        # Registro, login y PBKDF2-SHA256 con salt (RF-01, RNF-01)

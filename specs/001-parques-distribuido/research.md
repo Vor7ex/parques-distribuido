@@ -71,3 +71,15 @@
 
 - **Decision**: Mantener `docs/architecture.md` (diagrama de arquitectura distribuida y diagrama de clases en Mermaid sincronizados con `backend/` y `frontend/`) y `docs/ai-traceability.md` (registro de archivos, módulos o fragmentos asistidos por IA) dentro del repositorio, actualizándolos junto con las entregas.
 - **Alternatives considered**: Documentar solo en comentarios aislados; rechazado porque dificulta la auditoría académica exigida en `Nota 3` y `Nota 4`.
+
+## 9. Manejo Centralizado de Errores — Global Exception Handler + Domain Exceptions (`IE-02`, `RNF-02`)
+
+- **Decision**: Implementar el patrón **Global Exception Handler** como un interceptor centralizado `try/except` en `backend/src/network/dispatcher.py` combinado con una excepción base de dominio `DomainError(code: ErrorCode, message: str)` en `backend/src/domain/exceptions.py`.
+- **Rationale**:
+  - Las capas de negocio y aplicación (`domain/`, `services/`) lanzan `DomainError` ante violaciones de invariantes o reglas (`NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `ROOM_LOCKED`, `INVALID_CREDENTIALS`, etc.) sin conocer sockets, JSON ni enrutamiento `unicast`.
+  - La capa de persistencia (`repositories/`) captura excepciones técnicas de base de datos (por ejemplo, `sqlite3.IntegrityError`) y las traduce a `DomainError` para no filtrar detalles SQL hacia capas externas.
+  - `dispatcher.py` envuelve cada despacho entrante en un único `try/except`: (1) `DomainError` → emite `server.error` por **`unicast`** conservando `request_id` y `related_event`; (2) error de esquema/JSON → emite `server.error` (`INVALID_PAYLOAD`) por **`unicast`**; (3) `Exception` no controlada → registra el stacktrace completo en el log del servidor y responde un `server.error` genérico sanitizado por **`unicast`**.
+  - Un error lógico de dominio **nunca cierra el socket WebSocket**; la desconexión y limpieza en `client_thread.py` se reservan exclusivamente para caídas de red o violaciones fatales de framing RFC 6455.
+- **Alternatives considered**:
+  - *Retornar tuplas `(ok, payload, error)` manualmente en cada servicio y ruta*: Rechazado por duplicar manejo de errores y exponer el servidor a excepciones no capturadas.
+  - *Cerrar el socket ante errores de validación*: Rechazado porque expulsaría al jugador ante una jugada ilegal o fuera de turno.
