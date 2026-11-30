@@ -154,7 +154,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Backend (Desarrollador Backend — Python)
 
-- [ ] T041 [P] [US4] Backend: Crear pruebas unitarias del recomendador heurístico (captura, entrada a seguro/pasillo, salida de cárcel, meta y justificación textual) y del Bot autónomo en `backend/tests/unit/test_recommender_bot.py`
+- [X] T041 [P] [US4] Backend: Crear pruebas unitarias del recomendador heurístico (captura, entrada a seguro/pasillo, salida de cárcel, meta y justificación textual) y del Bot autónomo en `backend/tests/unit/test_recommender_bot.py`
 - [ ] T042 [US4] Backend: Implementar evaluador heurístico sobre el grafo y envío `unicast` de `match.move_recommendation` en `backend/src/ai/recommender.py` y `backend/src/services/match_service.py` aplicando `data-model.md` (`MoveRecommendation.recommendation_id`, `MoveRecommendation.participant_id`, `MoveRecommendation.dice`, `MoveRecommendation.action_kind`, `MoveRecommendation.moves`, `MoveRecommendation.justification`, `MoveRecommendation.score`)
 - [ ] T043 [US4] Backend: Implementar jugador Bot autónomo (`room.add_bot`, `room.remove_bot`, ejecución de turno con pausa breve y avisos de turno/jugada) en `backend/src/ai/bot_player.py`, `backend/src/services/room_service.py`, `backend/src/services/match_service.py` y `backend/src/network/dispatcher.py` (consumiendo `disp.current_session` bajo `requires_auth=True` y conectado en `create_server()` de `backend/src/server.py`) aplicando `data-model.md` (`Participant.is_bot`, `Participant.display_name`)
 

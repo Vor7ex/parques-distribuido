@@ -62,9 +62,26 @@
 ## 7. Heurística del Recomendador (`RF-11`), Bot (`RF-12`) y Probabilidad de Victoria (`RF-13`)
 
 - **Decision**:
-  - **Recomendador (`RF-11`) y Bot (`RF-12`)**: Evaluador heurístico determinista en el servidor sobre el grafo dirigido que enumera todas las acciones legales para el estado y dados actuales (`jail_exit`, `single_sum`, `split_two`) y puntúa cada opción según prioridad táctica: (1) coronar en `META`, (2) capturar ficha(s) rival(es) en casilla ordinaria, (3) salir de cárcel a `Salida`, (4) entrar al pasillo propio, (5) asegurar ficha en `Seguro`/`Salida` especialmente bajo amenaza cercana (`<= 12` pasos), (6) alejar ficha en riesgo y (7) avanzar ficha más adelantada. Genera recomendación + justificación textual clara en español (`unicast` al jugador activo) y es reutilizado directamente por los Bots con una pausa breve (`700 ms`) antes de ejecutar su jugada (`broadcast`).
+  - **Recomendador (`RF-11`) y Bot (`RF-12`)**: Evaluador heurístico determinista de **1 turno (*1-ply*) en dos etapas** en el servidor (`backend/src/ai/recommender.py`) de solo lectura sobre el grafo dirigido (`< 20 ms`):
+    1. **Enumeración exhaustiva de acciones legales**: Según `turn_phase` y `pending_dice`, enumera todas las candidatas válidas sin mutar el estado real:
+       - `WAIT_CROWN_CHOICE`: `CROWN` para cada ficha no finalizada hacia `META` (`PlannedStep.steps = 0` para cumplir el límite `0..12` de `events.schema.json`).
+       - `WAIT_ACTION` con `1..3` fichas en cárcel y pares: `JAIL_EXIT_ALL` (`steps = 0`) y, si hay `1` o `2` en cárcel, `JAIL_EXIT_ONE_AND_MOVE` por cada ficha en tablero que pueda avanzar `d1`.
+       - `WAIT_ACTION` regular: `MOVE_SUM` (`d1 + d2`), `MOVE_SPLIT` (`(d1, d2)` y `(d2, d1)` sobre dos fichas distintas) y `MOVE_SINGLE` únicamente como respaldo cuando ni `MOVE_SUM` ni `MOVE_SPLIT` tienen jugadas legales.
+    2. **Evaluación lineal del estado resultante ($\Delta E(s) = E(s_{\text{después}}) - E(s_{\text{antes}})$)**: Analiza el tablero completo de las 4 fichas propias más las capturas en destino final (`FR-008`, nunca en pasos intermedios) combinando los factores en jerarquía táctica:
+       - **(1) Coronar en `META`** (`+1000` por ficha; en `CROWN` prioriza ahorrar mayor distancia restante `71 - steps_from_salida`).
+       - **(2) Captura en casilla `ORDINARY` final** (`+700` por víctima más bonus proporcional al avance perdido por la víctima `+0.5 * victim.steps_from_salida`, sin duplicar víctimas si `MOVE_SPLIT` converge en el mismo nodo).
+       - **(3) Salida de cárcel a `SALIDA`** (`+450` por ficha liberada; así `EXIT_ONE_AND_MOVE` que logra `META` o captura supera a `EXIT_ALL`, mientras `EXIT_ALL` con 2 fichas prevalece en escenarios neutros).
+       - **(4) Entrada al pasillo propio `HOME_<COLOR>_*`** (`+350` al pasar del anillo externo al pasillo inmune).
+       - **(5) Asegurar ficha en `SEGURO` / `SALIDA`** (`+180`, con extra `+220` si la ficha provenía de una casilla `ORDINARY` amenazada).
+       - **(6) Gestión de riesgo con probabilidad exacta de 2 dados (`1..12` pasos)**: Para toda casilla `ORDINARY`, consulta en el grafo los rivales `CONNECTED` en el anillo externo cuya trayectoria de `d in 1..12` pasos pase por ese nodo (descartando rivales que se desvían antes a su pasillo propio) y pondera cada amenaza con la probabilidad exacta de 2 dados:
+         - Rival con `>= 2` fichas en tablero (puede dividir o sumar dados, $P(d_1=d \lor d_2=d \lor d_1+d_2=d)$): `11/36` (`d=1`), `12/36` (`d=2`), `13/36` (`d=3`), `14/36` (`d=4`), `15/36` (`d=5`), `16/36` (`d=6`), `6/36` (`d=7`), `5/36` (`d=8`), `4/36` (`d=9`), `3/36` (`d=10`), `2/36` (`d=11`), `1/36` (`d=12`).
+         - Rival con `1` ficha en tablero (solo suma $P(d_1+d_2=d)$): `0/36` (`d=1`), `1/36` (`d=2`), `2/36` (`d=3`), `3/36` (`d=4`), `4/36` (`d=5`), `5/36` (`d=6`), `6/36` (`d=7`), `5/36` (`d=8`), `4/36` (`d=9`), `3/36` (`d=10`), `2/36` (`d=11`), `1/36` (`d=12`).
+         - Recompensa reducir la amenaza neta del tablero (`Δamenaza`) y penaliza abandonar un `SEGURO`/`SALIDA` para quedar expuesto.
+       - **(7) Progreso posicional y desempate determinista**: Bonus ligero por pasos avanzados y posición más adelantada (`+steps * 2.0 + new_steps * 0.5`), con desempate determinista por menor `token_id`.
+    3. **Salida y reutilización**: Emite `MoveRecommendation` con justificación textual en español basada en el criterio dominante (`unicast` como `match.move_recommendation` solo al jugador humano activo cuando tiene jugadas legales) y es reutilizado directamente por los Bots con una pausa breve (`700 ms`) antes de ejecutar su jugada (`broadcast`).
   - **Probabilidad de Victoria (`RF-13`)**: `round((matches_won / matches_played) * 100, 2)` cuando `matches_played > 0`, y `0.0` (con indicador de ausencia de historial previo) cuando `matches_played == 0`.
 - **Alternatives considered**:
+  - *Expectiminimax multi-turno profundo*: Descartado porque simular 36 combinaciones de dados por cada rival en múltiples profundidades supera el presupuesto `< 20 ms` de evaluación (`RR-02` `<= 500 ms`), frente a la evaluación *1-ply* con probabilidades exactas de amenaza `1..12`.
   - *Llamada a LLM externo para recomendación de jugadas*: Rechazado por latencia incompatible con `<= 500 ms` (`RR-02`), dependencia de red externa y costo/no determinismo frente a un evaluador exacto sobre el grafo.
 
 ## 8. Trazabilidad de IA y Documentación Arquitectónica (`Principio VII`, `Nota 3`, `Nota 4`)
