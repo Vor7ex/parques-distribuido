@@ -350,20 +350,6 @@ export function TokenPieceVisual({
         fillOpacity={0.45}
         pointerEvents="none"
       />
-      <text
-        x={0}
-        y={3.6}
-        textAnchor="middle"
-        fontSize={radius > 11 ? '11' : '9'}
-        fontWeight="900"
-        fill="#ffffff"
-        stroke="#1e1915"
-        strokeWidth={0.6}
-        paintOrder="stroke"
-        pointerEvents="none"
-      >
-        {token.token_id + 1}
-      </text>
     </g>
   );
 }

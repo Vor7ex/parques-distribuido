@@ -1,3 +1,5 @@
+import rollingDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/dice_roll_numbers.png';
+import whiteDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/PixelDice_White.png';
 import { BOARD_VIEWBOX_SIZE } from '../contracts/boardLayout';
 import type {
   DieValue,
@@ -26,6 +28,8 @@ export interface BoardSvgProps {
   pendingDice: readonly [DieValue, DieValue] | null;
   recommendedMoves?: readonly MoveIntent[];
   jailSingleMoveDie?: DieValue | null;
+  diceOverlay?: readonly [DieValue, DieValue] | null;
+  isDiceRolling?: boolean;
   onMoveTokens: (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => void;
   onJailSingleMove?: (move: MoveIntent) => void;
   onCrownToken?: (tokenId: TokenId) => void;
@@ -39,6 +43,8 @@ export function BoardSvg({
   pendingDice,
   recommendedMoves,
   jailSingleMoveDie = null,
+  diceOverlay = null,
+  isDiceRolling = false,
   onMoveTokens,
   onJailSingleMove,
   onCrownToken,
@@ -149,6 +155,22 @@ export function BoardSvg({
             </g>
           )}
         </svg>
+        {(diceOverlay || isDiceRolling) && (
+          <div className={styles.boardDiceOverlay} aria-hidden="true">
+            {[diceOverlay?.[0] ?? 1, diceOverlay?.[1] ?? 1].map((val, idx) => (
+              <span
+                key={idx}
+                className={`${styles.boardDie} ${idx === 0 ? styles.boardDieLeft : styles.boardDieRight} ${isDiceRolling ? styles.boardDieRolling : ''}`}
+                style={{
+                  backgroundImage: `url(${isDiceRolling ? rollingDiceSprite : whiteDiceSprite})`,
+                  backgroundPosition: isDiceRolling
+                    ? undefined
+                    : `${(val - 1) * 20}% 0%`,
+                }}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
