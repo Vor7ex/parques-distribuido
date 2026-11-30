@@ -87,7 +87,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 - [X] T019 [P] [US1] Backend: Crear pruebas unitarias de registro, hashing con salt, autenticación, sala única global, reasignación de anfitrión y bloqueo de sala en `backend/tests/unit/test_auth_stats.py`
 - [X] T020 [US1] Backend: Implementar registro, login (`pbkdf2_hmac` SHA-256 + salt aleatorio) y gestión de sesiones en `backend/src/services/auth_service.py` aplicando `data-model.md` (`PlayerAccount.user_id`, `PlayerAccount.username`, `PlayerAccount.password_hash`, `PlayerAccount.password_salt`, `PlayerAccount.created_at_ms`, `ClientSession.session_token`, `ClientSession.user_id`, `ClientSession.username`, `ClientSession.socket_id`, `ClientSession.last_seen_ms`)
 - [X] T021 [US1] Backend: Implementar gestión de sala única `"global"`, rol de anfitrión reasignable, selección de color único y bloqueo al iniciar en `backend/src/services/room_service.py` aplicando `data-model.md` (`GameRoom.room_id`, `GameRoom.status`, `GameRoom.host_user_id`, `GameRoom.participants`, `Participant.participant_id`, `Participant.display_name`, `Participant.is_bot`, `Participant.color`, `Participant.connection_status`)
-- [ ] T022 [US1] Backend: Enlazar eventos `auth.register`, `auth.login`, `auth.logout`, `room.join`, `room.leave` y `room.select_color` con respuestas `unicast` y `room.state_updated` (`broadcast`) en `backend/src/network/dispatcher.py`
+- [X] T022 [US1] Backend: Enlazar eventos `auth.register`, `auth.login`, `auth.logout`, `room.join`, `room.leave` y `room.select_color` con respuestas `unicast` y `room.state_updated` (`broadcast`) en `backend/src/network/dispatcher.py`
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 

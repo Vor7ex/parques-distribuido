@@ -8,13 +8,17 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jsonschema
 
 from src.domain.enums import ErrorCode
 from src.domain.exceptions import DomainError
 from src.network.client_thread import ConnectionRegistry
+
+if TYPE_CHECKING:
+    from src.services.auth_service import AuthService
+    from src.services.room_service import RoomService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -230,3 +234,109 @@ class EventDispatcher:
                 related_event=event_name,
                 request_id=request_id,
             )
+
+
+def register_us1_handlers(
+    dispatcher: EventDispatcher,
+    auth_service: AuthService,
+    room_service: RoomService,
+) -> None:
+    """Bind US1 authentication and global waiting-room events onto EventDispatcher (T022)."""
+
+    def _broadcast_room_state(
+        disp: EventDispatcher, request_id: str | None = None
+    ) -> None:
+        disp.send_broadcast(
+            event="room.state_updated",
+            payload=room_service.state_payload(),
+            request_id=request_id,
+        )
+
+    def handle_register(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        payload = envelope["payload"]
+        account = auth_service.register(payload["username"], payload["password"])
+        disp.send_unicast(
+            socket_id=socket_id,
+            event="auth.registered",
+            payload={"user_id": account.user_id, "username": account.username},
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_login(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        payload = envelope["payload"]
+        session = auth_service.login(
+            payload["username"], payload["password"], socket_id=socket_id
+        )
+        disp.send_unicast(
+            socket_id=socket_id,
+            event="auth.authenticated",
+            payload={
+                "session_token": session.session_token,
+                "user_id": session.user_id,
+                "username": session.username,
+            },
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_logout(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = auth_service.logout(
+            envelope.get("session_token"), socket_id=socket_id
+        )
+        removed = room_service.remove_if_present_waiting(session.user_id)
+        request_id = envelope.get("request_id")
+        disp.send_unicast(
+            socket_id=socket_id,
+            event="auth.logged_out",
+            payload={"username": session.username},
+            request_id=request_id,
+        )
+        if removed:
+            _broadcast_room_state(disp, request_id=request_id)
+
+    def handle_room_join(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = auth_service.validate_session(
+            envelope.get("session_token"), socket_id=socket_id
+        )
+        room_service.join_room(session.user_id, session.username)
+        _broadcast_room_state(disp, request_id=envelope.get("request_id"))
+
+    def handle_room_leave(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = auth_service.validate_session(
+            envelope.get("session_token"), socket_id=socket_id
+        )
+        room_service.leave_room(session.user_id)
+        _broadcast_room_state(disp, request_id=envelope.get("request_id"))
+
+    def handle_room_select_color(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = auth_service.validate_session(
+            envelope.get("session_token"), socket_id=socket_id
+        )
+        room_service.select_color(session.user_id, envelope["payload"]["color"])
+        _broadcast_room_state(disp, request_id=envelope.get("request_id"))
+
+    def handle_waiting_disconnect(socket_id: str) -> None:
+        session = auth_service.revoke_by_socket(socket_id)
+        if session is not None and room_service.remove_if_present_waiting(
+            session.user_id
+        ):
+            _broadcast_room_state(dispatcher)
+
+    dispatcher.register_handler("auth.register", handle_register)
+    dispatcher.register_handler("auth.login", handle_login)
+    dispatcher.register_handler("auth.logout", handle_logout)
+    dispatcher.register_handler("room.join", handle_room_join)
+    dispatcher.register_handler("room.leave", handle_room_leave)
+    dispatcher.register_handler("room.select_color", handle_room_select_color)
+    dispatcher.register_disconnect_handler(handle_waiting_disconnect)
