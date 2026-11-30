@@ -408,23 +408,26 @@ def test_recommender_supports_split_single_die_crown_and_no_legal_moves() -> Non
     assert rec_single.moves[0].to_node == "META"
     assert rec_single.moves[0].steps == 3
 
-    # WAIT_CROWN_CHOICE after 3 consecutive pairs -> CROWN an unfinished token to META.
+    # WAIT_CROWN_CHOICE after 3 consecutive pairs -> CROWN an unfinished token to META
+    # even when RulesEngine cleared room.pending_dice to None.
     _, room_crown = _make_room_with_tokens(
         [
             ("p1", "Ana", PlayerColor.RED, False, ["META", "TRACK_10", None, None]),
             ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_20", None, None, None]),
         ],
-        pending_dice=(4, 4),
+        pending_dice=None,
         turn_phase=TurnPhase.WAIT_CROWN_CHOICE,
         consecutive_pairs=3,
     )
-    rec_crown = recommender.recommend(room_crown, "p1")
+    rec_crown = recommender.recommend(room_crown, "p1", dice=(4, 4))
 
     assert rec_crown is not None
     assert rec_crown.action_kind == "CROWN"
+    assert rec_crown.dice == (4, 4)
     assert len(rec_crown.moves) == 1
     assert rec_crown.moves[0].token_id != 0
     assert rec_crown.moves[0].to_node == "META"
+    assert 0 <= rec_crown.moves[0].steps <= 12
 
     # No legal moves when only active token needs 2 steps and dice are (4, 6).
     _, room_blocked = _make_room_with_tokens(
@@ -435,6 +438,100 @@ def test_recommender_supports_split_single_die_crown_and_no_legal_moves() -> Non
         pending_dice=(4, 6),
     )
     assert recommender.recommend(room_blocked, "p1") is None
+
+
+def test_recommender_respects_seguro_immunity_and_prefers_high_progress_victim() -> None:
+    """Rivals on SEGURO are never scored as captures; advanced victims outrank newly exited ones."""
+    # Rival on TRACK_07 (SEGURO) is immune; rival on TRACK_25 (ORDINARY) is a real capture.
+    graph, room_immune = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_02", "TRACK_20", None, None]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_07", "TRACK_25", None, None]),
+        ],
+        pending_dice=(2, 3),
+    )
+    recommender = HeuristicRecommender(graph)
+    rec_immune = recommender.recommend(room_immune, "p1")
+
+    assert rec_immune is not None
+    assert any(step.token_id == 1 and step.to_node == "TRACK_25" for step in rec_immune.moves)
+
+    # When only safe-square landing exists over a rival, justification must not claim capture.
+    _, room_safe_only = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_02", "META", "META", "META"]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_07", None, None, None]),
+        ],
+        pending_dice=(2, 3),
+    )
+    rec_safe_only = recommender.recommend(room_safe_only, "p1")
+
+    assert rec_safe_only is not None
+    assert "captura" not in rec_safe_only.justification.lower()
+
+    # Among two ORDINARY captures, prefer capturing YELLOW at TRACK_11 (62 steps) over TRACK_18 (1 step).
+    _, room_victim_progress = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_06", "TRACK_13", None, None]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_11", "TRACK_18", None, None]),
+        ],
+        pending_dice=(2, 3),
+    )
+    rec_progress = recommender.recommend(room_victim_progress, "p1")
+
+    assert rec_progress is not None
+    assert any(step.token_id == 0 and step.to_node == "TRACK_11" for step in rec_progress.moves)
+
+
+def test_recommender_weights_two_dice_threat_probabilities_and_ignores_home_diversion() -> None:
+    """Threat penalty reflects 2-dice reach probabilities and ignores rivals that branch into HOME."""
+    # Token 0 on TRACK_02 faces YELLOW at TRACK_65 (d=5, prob 15/36 with >=2 tokens).
+    # Token 1 on TRACK_36 faces YELLOW at TRACK_25 (d=11, prob 2/36). Both can reach SEGURO (+5).
+    graph, room_prob = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_02", "TRACK_36", None, None]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_65", "TRACK_25", None, None]),
+        ],
+        pending_dice=(4, 1),
+    )
+    recommender = HeuristicRecommender(graph)
+    rec_prob = recommender.recommend(room_prob, "p1")
+
+    assert rec_prob is not None
+    assert any(step.token_id == 0 and step.to_node == "TRACK_07" for step in rec_prob.moves)
+
+    # Token 0 (TRACK_13 -> TRACK_17 SALIDA) has higher progress than Token 1 (TRACK_03 -> TRACK_07 SEGURO),
+    # but YELLOW at TRACK_10 bifurcates to HOME_YELLOW_0 at TRACK_12 and cannot hit TRACK_13,
+    # whereas BLUE at TRACK_66 IS a real d=5 threat to Token 1.
+    _, room_branch = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_13", "TRACK_03", None, None]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_10", None, None, None]),
+            ("p3", "Mia", PlayerColor.BLUE, False, ["TRACK_66", None, None, None]),
+        ],
+        pending_dice=(3, 1),
+    )
+    rec_branch = recommender.recommend(room_branch, "p1")
+
+    assert rec_branch is not None
+    assert any(step.token_id == 1 and step.to_node == "TRACK_07" for step in rec_branch.moves)
+
+
+def test_recommender_penalizes_leaving_seguro_into_threatened_ordinary_square() -> None:
+    """Avoids pulling a token out of SEGURO into a threatened square when a safe move exists."""
+    graph, room = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, ["TRACK_07", "TRACK_20", None, None]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_04", "TRACK_06", None, None]),
+        ],
+        pending_dice=(2, 1),
+    )
+    recommender = HeuristicRecommender(graph)
+
+    rec = recommender.recommend(room, "p1")
+
+    assert rec is not None
+    assert any(step.token_id == 1 and step.to_node == "TRACK_23" for step in rec.moves)
 
 
 def test_recommender_evaluates_full_four_player_board_under_20ms() -> None:
@@ -966,5 +1063,164 @@ def test_bot_handles_three_consecutive_pairs_crown_autonomously() -> None:
         assert len(crowns) == 1
         assert crowns[0]["payload"]["is_bot"] is True
         assert room_service.room.turn_order[room_service.room.active_turn_index] == u1
+    finally:
+        match_service.shutdown()
+
+
+def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() -> None:
+    """Human rolling 3 consecutive pairs receives unicast CROWN recommendation valid against schema."""
+    dice_seq = [
+        6, 5,  # Ana initial -> wins
+        2, 1,  # Luis initial
+        2, 2,  # Ana pair 1 -> auto-exit all 4, retains turn
+        3, 3,  # Ana pair 2 -> moves tokens
+        4, 4,  # Ana pair 3 -> WAIT_CROWN_CHOICE (pending_dice=None) -> unicast CROWN recommendation
+    ]
+    dispatcher, _auth, room_service, match_service, ch1, ch2, _ch3 = _setup_us4_stack(
+        dice_seq, bot_delay_seconds=0.0
+    )
+
+    try:
+        _u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_H3P")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_H3P")
+        for sock, tok, color in (("sock-1", tok1, "RED"), ("sock-2", tok2, "YELLOW")):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"j-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"c-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "start",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync1 = next(m for m in reversed(ch1.sent) if m["event"] == "time.sync_request")
+        sync2 = next(m for m in reversed(ch2.sent) if m["event"] == "time.sync_request")
+        sync_id = sync1["payload"]["sync_id"]
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "s1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"sync_id": sync_id, "client_time_ms": sync1["payload"]["server_t0_ms"]},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "s2",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {"sync_id": sync_id, "client_time_ms": sync2["payload"]["server_t0_ms"]},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_initial",
+                "request_id": "i1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.roll_initial",
+                "request_id": "i2",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+
+        # Pair 1: 4 in jail -> auto-exit all 4.
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        # Pair 2: regular roll -> follow recommended move.
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r2",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        rec_pair2 = [m for m in ch1.sent if m["event"] == "match.move_recommendation"][-1]
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m2",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {
+                    "moves": [
+                        {"token_id": s["token_id"], "to_node_id": s["to_node_id"]}
+                        for s in rec_pair2["payload"]["suggested_moves"]
+                    ]
+                },
+            },
+        )
+
+        # Pair 3: enters WAIT_CROWN_CHOICE and emits unicast CROWN recommendation only to Ana.
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r3",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert room_service.room.turn_phase is TurnPhase.WAIT_CROWN_CHOICE
+
+        ana_crown_recs = [
+            m
+            for m in ch1.sent
+            if m["event"] == "match.move_recommendation"
+            and m["payload"]["action_kind"] == "CROWN"
+        ]
+        assert len(ana_crown_recs) == 1
+        assert ana_crown_recs[0]["delivery"] == "unicast"
+        assert ana_crown_recs[0]["payload"]["dice"] == [4, 4]
+        assert ana_crown_recs[0]["payload"]["suggested_moves"][0]["to_node_id"] == "META"
+        assert [m for m in ch2.sent if m["event"] == "match.move_recommendation"] == []
     finally:
         match_service.shutdown()
