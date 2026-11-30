@@ -35,6 +35,7 @@ export interface GameContextValue {
     payload: ClientPayloadByEvent[K],
   ) => void;
   clearError: () => void;
+  dismissMatch: () => void;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -180,9 +181,13 @@ export function GameProvider({ children, transport }: GameProviderProps) {
     dispatch({ type: 'CLEAR_ERROR' });
   }, []);
 
+  const dismissMatch = useCallback((): void => {
+    dispatch({ type: 'DISMISS_MATCH' });
+  }, []);
+
   const value = useMemo<GameContextValue>(
-    () => ({ state, sendEvent, clearError }),
-    [state, sendEvent, clearError],
+    () => ({ state, sendEvent, clearError, dismissMatch }),
+    [state, sendEvent, clearError, dismissMatch],
   );
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;

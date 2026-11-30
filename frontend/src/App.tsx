@@ -1,5 +1,6 @@
 import { AuthPanel } from './components/AuthPanel';
 import { LobbyPanel } from './components/LobbyPanel';
+import { MatchView } from './components/MatchView';
 import type { GameTransport } from './services/wsClient';
 import { GameProvider, useGameStore } from './state/gameStore';
 import styles from './App.module.css';
@@ -47,6 +48,10 @@ function SessionBar({ username, isConnected, onLogout }: SessionBarProps) {
 function AppContent() {
   const { state, sendEvent } = useGameStore();
   const isConnected = state.connectionStatus === 'connected';
+  const showMatchView =
+    state.session !== null &&
+    state.match.matchId !== null &&
+    state.match.turnOrder.includes(state.session.userId);
 
   return (
     <div className={styles.shell}>
@@ -69,7 +74,7 @@ function AppContent() {
               isConnected={isConnected}
               onLogout={() => sendEvent('auth.logout', {})}
             />
-            <LobbyPanel />
+            {showMatchView ? <MatchView /> : <LobbyPanel />}
           </>
         )}
       </main>

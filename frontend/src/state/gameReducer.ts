@@ -79,6 +79,7 @@ export interface GameState {
 export type GameAction =
   | { type: 'CONNECTION_CHANGED'; status: ConnectionStatus }
   | { type: 'CLEAR_ERROR' }
+  | { type: 'DISMISS_MATCH' }
   | { type: 'SERVER_EVENT'; envelope: ServerToClientEnvelope };
 
 const MAX_NOTICES = 50;
@@ -149,6 +150,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     return {
       ...state,
       lastError: null,
+    };
+  }
+
+  if (action.type === 'DISMISS_MATCH') {
+    return {
+      ...state,
+      recommendation: null,
+      match: INITIAL_MATCH_STATE,
     };
   }
 

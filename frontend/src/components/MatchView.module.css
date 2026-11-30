@@ -1,0 +1,102 @@
+.wrapper {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 1.1rem;
+  align-items: start;
+}
+
+.sidebar {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.victoryCard {
+  padding: 1.2rem;
+  display: grid;
+  gap: 0.85rem;
+}
+
+.victoryTitle {
+  margin: 0;
+  font-size: 1.28rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.victoryReason {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.winnerBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: fit-content;
+}
+
+.colorDot {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+}
+
+.colorRED {
+  background-color: var(--color-red);
+}
+
+.colorYELLOW {
+  background-color: var(--color-yellow);
+}
+
+.colorBLUE {
+  background-color: var(--color-blue);
+}
+
+.colorGREEN {
+  background-color: var(--color-green);
+}
+
+.summaryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.summaryRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-table);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.summaryMeta {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.backBtn {
+  width: 100%;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}

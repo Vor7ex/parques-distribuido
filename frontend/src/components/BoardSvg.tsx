@@ -61,7 +61,7 @@ function useBoardDiceState(
     }
   }
 
-  if (selectedTokenId && !diceDismissed && !isDiceRolling) {
+  if (selectedTokenId !== null && !diceDismissed && !isDiceRolling) {
     setDiceDismissed(true);
   }
 

@@ -121,7 +121,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 - [X] T034 [P] [US2] Frontend: Definir coordenadas SVG de los 101 `node_id` (`68` externas, `28` pasillos, `4` cárceles y `META` central) en `frontend/src/contracts/boardLayout.ts` y pruebas unitarias en `frontend/tests/boardLayout.test.ts`
 - [X] T035 [US2] Frontend: Implementar tablero SVG interactivo de 4 colores con selección por clic y arrastre (*drag & drop*) de fichas hacia `to_node_id` en `frontend/src/components/BoardSvg.tsx`
 - [X] T036 [P] [US2] Frontend: Implementar controles de tirada inicial, lanzamiento de dados, contador sincronizado de 60s, elección de salida de cárcel y selección de ficha para coronar por 3 pares en `frontend/src/components/DiceControls.tsx`
-- [ ] T037 [US2] Frontend: Integrar sincronización Berkeley (`time.sync_request` → `time.sync_client_time`), actualización `broadcast` de tablero/turnos y pantalla de victoria en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
+- [X] T037 [US2] Frontend: Integrar sincronización Berkeley (`time.sync_request` → `time.sync_client_time`), actualización `broadcast` de tablero/turnos y pantalla de victoria en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
 
 **Checkpoint**: Juego completo de Parqués distribuido de 2 a 4 jugadores humanos funcional de principio a fin.
 
