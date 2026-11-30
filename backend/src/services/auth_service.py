@@ -190,3 +190,21 @@ class AuthService:
                 return None
             session = self._sessions_by_token.pop(token, None)
             return replace(session) if session is not None else None
+
+    def get_session_by_user_id(self, user_id: str) -> ClientSession | None:
+        """Return a snapshot of the active session for user_id, if connected."""
+        with self._lock:
+            for session in self._sessions_by_token.values():
+                if session.user_id == user_id:
+                    return replace(session)
+            return None
+
+    def update_clock_offset(self, socket_id: str, clock_offset_ms: int) -> None:
+        """Update the Berkeley clock offset on the active session bound to socket_id."""
+        with self._lock:
+            token = self._token_by_socket.get(socket_id)
+            if token is None:
+                return
+            session = self._sessions_by_token.get(token)
+            if session is not None:
+                session.clock_offset_ms = clock_offset_ms

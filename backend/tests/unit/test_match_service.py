@@ -1,0 +1,796 @@
+"""Unit and service-wiring tests for MatchService and US2 dispatcher events (T033)."""
+
+from __future__ import annotations
+
+import json
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import pytest
+
+from src.domain.enums import ErrorCode, PlayerColor, RoomStatus, TurnPhase
+from src.domain.rules_engine import RulesEngine
+from src.network.client_thread import ConnectionRegistry
+from src.network.dispatcher import EventDispatcher, register_us1_handlers, register_us2_handlers
+from src.repositories.memory_repo import MemoryMatchRepository, MemoryUserRepository
+from src.services.auth_service import AuthService
+from src.services.match_service import MatchService
+from src.services.room_service import RoomService
+
+SCHEMA_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "specs"
+    / "001-parques-distribuido"
+    / "contracts"
+    / "events.schema.json"
+)
+
+
+class _RecordingChannel:
+    """In-memory channel capturing and validating outgoing JSON envelopes."""
+
+    def __init__(self, validator: jsonschema.Draft202012Validator) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.closed = False
+        self._validator = validator
+
+    def send_json(self, payload: dict[str, Any]) -> None:
+        self._validator.validate(payload)
+        self.sent.append(payload)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _ScriptedRng:
+    def __init__(self, values: list[int]) -> None:
+        self._values = deque(values)
+
+    def randint(self, low: int, high: int) -> int:
+        assert low == 1 and high == 6
+        if not self._values:
+            raise AssertionError("Scripted RNG exhausted")
+        return self._values.popleft()
+
+
+def _load_outgoing_validator() -> jsonschema.Draft202012Validator:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    return jsonschema.Draft202012Validator(
+        {
+            "$schema": schema["$schema"],
+            "$defs": schema["$defs"],
+            "$ref": "#/$defs/ServerToClientEnvelope",
+        }
+    )
+
+
+def _setup_stack(
+    dice_values: list[int],
+) -> tuple[
+    EventDispatcher,
+    AuthService,
+    RoomService,
+    MatchService,
+    MemoryUserRepository,
+    MemoryMatchRepository,
+    _RecordingChannel,
+    _RecordingChannel,
+    _RecordingChannel,
+]:
+    validator = _load_outgoing_validator()
+    registry = ConnectionRegistry()
+    ch1 = _RecordingChannel(validator)
+    ch2 = _RecordingChannel(validator)
+    ch3 = _RecordingChannel(validator)
+    registry.register("sock-1", ch1)
+    registry.register("sock-2", ch2)
+    registry.register("sock-3", ch3)
+
+    user_repo = MemoryUserRepository()
+    match_repo = MemoryMatchRepository()
+    auth_service = AuthService(user_repo)
+    room_service = RoomService()
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    rules_engine = RulesEngine(rng=_ScriptedRng(dice_values))
+    match_service = MatchService(
+        user_repo=user_repo,
+        match_repo=match_repo,
+        auth_service=auth_service,
+        room_service=room_service,
+        dispatcher=dispatcher,
+        rules_engine=rules_engine,
+        turn_timeout_seconds=60,
+        berkeley_timeout_ms=1_500,
+    )
+    register_us1_handlers(dispatcher, auth_service, room_service)
+    register_us2_handlers(dispatcher, match_service)
+    return (
+        dispatcher,
+        auth_service,
+        room_service,
+        match_service,
+        user_repo,
+        match_repo,
+        ch1,
+        ch2,
+        ch3,
+    )
+
+
+def _register_and_login(
+    dispatcher: EventDispatcher,
+    channel: _RecordingChannel,
+    socket_id: str,
+    username: str,
+) -> tuple[str, str]:
+    dispatcher.dispatch(
+        socket_id,
+        {
+            "event": "auth.register",
+            "request_id": f"reg-{username}",
+            "payload": {"username": username, "password": "secret123"},
+        },
+    )
+    user_id = channel.sent[-1]["payload"]["user_id"]
+    dispatcher.dispatch(
+        socket_id,
+        {
+            "event": "auth.login",
+            "request_id": f"log-{username}",
+            "payload": {"username": username, "password": "secret123"},
+        },
+    )
+    token = channel.sent[-1]["payload"]["session_token"]
+    return user_id, token
+
+
+def _start_and_complete_berkeley_and_initial_roll(
+    dispatcher: EventDispatcher,
+    ch1: _RecordingChannel,
+    ch2: _RecordingChannel,
+    tok1: str,
+    tok2: str,
+) -> None:
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "room.start_match",
+            "request_id": "req-start",
+            "session_token": tok1,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+    sync_req1 = next(m for m in reversed(ch1.sent) if m["event"] == "time.sync_request")
+    sync_req2 = next(m for m in reversed(ch2.sent) if m["event"] == "time.sync_request")
+    sync_id = sync_req1["payload"]["sync_id"]
+
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "time.sync_client_time",
+            "request_id": "req-sync-1",
+            "session_token": tok1,
+            "room_id": "global",
+            "payload": {
+                "sync_id": sync_id,
+                "client_time_ms": sync_req1["payload"]["server_t0_ms"] + 50,
+            },
+        },
+    )
+    dispatcher.dispatch(
+        "sock-2",
+        {
+            "event": "time.sync_client_time",
+            "request_id": "req-sync-2",
+            "session_token": tok2,
+            "room_id": "global",
+            "payload": {
+                "sync_id": sync_id,
+                "client_time_ms": sync_req2["payload"]["server_t0_ms"] - 30,
+            },
+        },
+    )
+    assert ch1.sent[-1]["event"] == "match.started"
+
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "match.roll_initial",
+            "request_id": "init-1",
+            "session_token": tok1,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+    dispatcher.dispatch(
+        "sock-2",
+        {
+            "event": "match.roll_initial",
+            "request_id": "init-2",
+            "session_token": tok2,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+    assert ch1.sent[-1]["event"] == "match.turn_changed"
+
+
+def test_start_match_enforces_preconditions_and_locks_room_for_new_joiners() -> None:
+    """room.start_match checks player count, host, colors, and locks room against new room.join."""
+    (
+        dispatcher,
+        _auth,
+        _room,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        ch2,
+        ch3,
+    ) = _setup_stack([6, 5, 2, 1])
+
+    try:
+        _u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_M1")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_M2")
+        _u3, tok3 = _register_and_login(dispatcher, ch3, "sock-3", "Mia_M3")
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        # < 2 players -> NOT_ENOUGH_PLAYERS
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "s-few",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert ch1.sent[-1]["event"] == "server.error"
+        assert ch1.sent[-1]["payload"]["code"] == ErrorCode.NOT_ENOUGH_PLAYERS.value
+
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "room.join",
+                "request_id": "j2",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        # Non-host -> FORBIDDEN_NOT_HOST
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "room.start_match",
+                "request_id": "s-host",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert ch2.sent[-1]["payload"]["code"] == ErrorCode.FORBIDDEN_NOT_HOST.value
+
+        # Missing colors -> COLOR_REQUIRED
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "s-color",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert ch1.sent[-1]["payload"]["code"] == ErrorCode.COLOR_REQUIRED.value
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "RED"},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "room.select_color",
+                "request_id": "c2",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {"color": "YELLOW"},
+            },
+        )
+
+        # Host starts match -> room locks and rejects sock-3 with ROOM_LOCKED
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "s-ok",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        locked_state = next(
+            m for m in ch3.sent if m["event"] == "room.state_updated" and m["payload"]["locked"]
+        )
+        assert locked_state["payload"]["status"] == RoomStatus.SYNCING.value
+
+        dispatcher.dispatch(
+            "sock-3",
+            {
+                "event": "room.join",
+                "request_id": "j3-locked",
+                "session_token": tok3,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert ch3.sent[-1]["event"] == "server.error"
+        assert ch3.sent[-1]["delivery"] == "unicast"
+        assert ch3.sent[-1]["payload"]["code"] == ErrorCode.ROOM_LOCKED.value
+    finally:
+        match_service.shutdown()
+
+
+def test_match_service_executes_dice_jail_move_captures_and_crown_via_dispatcher() -> None:
+    """Dispatcher routes roll_dice, jail_choice, move_token (with capture), and crown_token."""
+    dice = [
+        6, 5,  # u1 initial -> 11 (wins first turn)
+        1, 2,  # u2 initial -> 3
+        3, 3,  # u1 turn 1: 4 in jail + pair -> auto exit all 4 to TRACK_00
+        2, 2,  # u1 turn 1 pair 2: move token 0 to TRACK_04
+        4, 4,  # u1 turn 1 pair 3 -> WAIT_CROWN_CHOICE -> crown token 1 to META
+        5, 5,  # u2 turn 2: 4 in jail + pair -> auto exit all 4 to TRACK_17
+        1, 2,  # u2 turn 2: move token 0 to TRACK_20
+        6, 6,  # u1 turn 3 (0 in jail, pair 1): move token 0 from TRACK_04 to TRACK_16
+        2, 2,  # u1 turn 3 pair 2: move token 0 from TRACK_16 to TRACK_20 -> CAPTURES u2 token 0!
+        1, 3,  # u1 turn 3 non-pair: move token 0 from TRACK_20 to TRACK_24 -> turn to u2
+        2, 2,  # u2 turn 4 (1 in jail, pair): match.jail_choice EXIT_ONE_AND_MOVE!
+    ]
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        ch2,
+        _ch3,
+    ) = _setup_stack(dice)
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Play")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Play")
+        for sock, tok, color in (
+            ("sock-1", tok1, "RED"),
+            ("sock-2", tok2, "YELLOW"),
+        ):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"j-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"c-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        _start_and_complete_berkeley_and_initial_roll(dispatcher, ch1, ch2, tok1, tok2)
+
+        # u1 roll 1: [3, 3] auto-exits all 4 tokens from jail
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert any(m["event"] == "match.board_updated" and m["payload"]["action_kind"] == "JAIL_EXIT_ALL" for m in ch2.sent[-3:])
+        assert ch1.sent[-1]["event"] == "match.turn_changed"
+        assert ch1.sent[-1]["payload"]["reason"] == "PAIRS_RETAIN"
+
+        # u1 roll 2: [2, 2] -> move token 0 to TRACK_04
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r2",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m2",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_04"}]},
+            },
+        )
+
+        # u1 roll 3: [4, 4] -> 3rd consecutive pair -> WAIT_CROWN_CHOICE -> crown token 1
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r3",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert room_service.room.turn_phase is TurnPhase.WAIT_CROWN_CHOICE
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.crown_token",
+                "request_id": "crown-1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"token_id": 1},
+            },
+        )
+        crown_board = next(m for m in reversed(ch1.sent) if m["event"] == "match.board_updated")
+        assert crown_board["payload"]["action_kind"] == "CROWN"
+        assert ch1.sent[-1]["event"] == "match.turn_changed"
+        assert ch1.sent[-1]["payload"]["active_color"] == "YELLOW"
+
+        # u2 exits jail with [5, 5] and moves token 0 with [1, 2] to TRACK_20
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r4",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r5",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.move_token",
+                "request_id": "m5",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_20"}]},
+            },
+        )
+
+        # u1 moves token 0 TRACK_04 -> TRACK_16 -> TRACK_20 and captures u2 token 0
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r6",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m6",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_16"}]},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r7",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m7",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_20"}]},
+            },
+        )
+        cap_board = next(m for m in reversed(ch2.sent) if m["event"] == "match.board_updated")
+        assert len(cap_board["payload"]["captures"]) == 1
+        assert cap_board["payload"]["captures"][0]["sent_to_node_id"] == "JAIL_YELLOW"
+
+        # u1 passes turn to u2, then u2 rolls [2, 2] with 1 in jail and sends match.jail_choice
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r8",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m8",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_24"}]},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r9",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "match.jail_choice",
+                "request_id": "jc-1",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {
+                    "choice": "EXIT_ONE_AND_MOVE",
+                    "move": {"token_id": 1, "to_node_id": "TRACK_19"},
+                },
+            },
+        )
+        jc_board = next(m for m in reversed(ch1.sent) if m["event"] == "match.board_updated")
+        assert jc_board["payload"]["action_kind"] == "JAIL_EXIT_ONE_AND_MOVE"
+        p2 = next(p for p in room_service.room.participants if p.participant_id != u1)
+        assert p2.tokens[0].node_id == "TRACK_17"
+        assert p2.tokens[1].node_id == "TRACK_19"
+    finally:
+        match_service.shutdown()
+
+
+def test_winning_with_four_tokens_persists_match_stats_and_unlocks_room() -> None:
+    """Reaching META with 4th token emits match.finished, persists MatchRecord & stats, and unlocks room."""
+    dice = [
+        6, 5,  # u1 initial -> 11
+        1, 2,  # u2 initial -> 3
+        1, 2,  # u1 moves last token HOME_RED_4 -> META!
+    ]
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        user_repo,
+        match_repo,
+        ch1,
+        ch2,
+        ch3,
+    ) = _setup_stack(dice)
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Win")
+        u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Lose")
+        _u3, tok3 = _register_and_login(dispatcher, ch3, "sock-3", "Mia_Next")
+
+        for sock, tok, color in (
+            ("sock-1", tok1, "RED"),
+            ("sock-2", tok2, "YELLOW"),
+        ):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"j-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"c-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        _start_and_complete_berkeley_and_initial_roll(dispatcher, ch1, ch2, tok1, tok2)
+        match_id = room_service.room.match_id
+        assert match_id is not None
+
+        # Place 3 tokens of u1 in META and 1 at HOME_RED_4 (3 steps from META)
+        p1 = next(p for p in room_service.room.participants if p.participant_id == u1)
+        for tid in range(3):
+            p1.tokens[tid].node_id = "META"
+            p1.tokens[tid].steps_from_salida = 71
+            p1.tokens[tid].is_finished = True
+        p1.tokens[3].node_id = "HOME_RED_4"
+        p1.tokens[3].steps_from_salida = 68
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "win-roll",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "win-move",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 3, "to_node_id": "META"}]},
+            },
+        )
+
+        finished_msg = next(m for m in ch1.sent if m["event"] == "match.finished")
+        assert finished_msg["delivery"] == "broadcast"
+        assert finished_msg["payload"]["match_id"] == match_id
+        assert finished_msg["payload"]["winner_participant_id"] == u1
+        assert finished_msg["payload"]["winner_name"] == "Ana_Win"
+        assert finished_msg["payload"]["winner_color"] == "RED"
+        assert finished_msg["payload"]["finish_reason"] == "FOUR_TOKENS_META"
+        assert finished_msg["payload"]["room_unlocked"] is True
+
+        # Persistence verified in MatchRepository & UserRepository
+        saved_match = match_repo.get_match_by_id(match_id)
+        assert saved_match is not None
+        assert saved_match.winner_user_id == u1
+        assert saved_match.finish_reason == "FOUR_TOKENS_META"
+
+        u1_acc = user_repo.get_by_id(u1)
+        u2_acc = user_repo.get_by_id(u2)
+        assert u1_acc is not None and u1_acc.matches_played == 1 and u1_acc.matches_won == 1
+        assert u2_acc is not None and u2_acc.matches_played == 1 and u2_acc.matches_won == 0
+        assert len(match_repo.get_user_history(u1)) == 1
+
+        # Room is unlocked back to WAITING and sock-3 can join
+        assert room_service.room.status is RoomStatus.WAITING
+        assert room_service.room.match_id is None
+        dispatcher.dispatch(
+            "sock-3",
+            {
+                "event": "room.join",
+                "request_id": "j3-after",
+                "session_token": tok3,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        assert ch3.sent[-1]["event"] == "room.state_updated"
+        assert ch3.sent[-1]["payload"]["locked"] is False
+    finally:
+        match_service.shutdown()
+
+
+def test_us2_handlers_consume_session_guard_without_redundant_validate_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """US2 handlers use disp.current_session guarded by EventDispatcher without calling validate_session again."""
+    (
+        dispatcher,
+        auth_service,
+        _room,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        ch2,
+        _ch3,
+    ) = _setup_stack([6, 5, 1, 2, 3, 4])
+
+    try:
+        _u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Guard")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Guard")
+        for sock, tok, color in (
+            ("sock-1", tok1, "RED"),
+            ("sock-2", tok2, "YELLOW"),
+        ):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"jg-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"cg-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        validate_calls = 0
+        original_validate = auth_service.validate_session
+
+        def spy_validate(session_token: str | None, *, socket_id: str | None = None):
+            nonlocal validate_calls
+            validate_calls += 1
+            return original_validate(session_token, socket_id=socket_id)
+
+        monkeypatch.setattr(auth_service, "validate_session", spy_validate)
+
+        _start_and_complete_berkeley_and_initial_roll(dispatcher, ch1, ch2, tok1, tok2)
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "rg-1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        # Dispatches after spy: start_match (1) + 2*sync (2) + 2*roll_initial (2) + roll_dice (1) = 6
+        assert validate_calls == 6
+    finally:
+        match_service.shutdown()

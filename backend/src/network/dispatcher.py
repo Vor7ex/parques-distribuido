@@ -20,6 +20,7 @@ from src.network.client_thread import ConnectionRegistry
 if TYPE_CHECKING:
     from src.domain.entities import ClientSession
     from src.services.auth_service import AuthService
+    from src.services.match_service import MatchService
     from src.services.room_service import RoomService
 
 _LOGGER = logging.getLogger(__name__)
@@ -402,3 +403,86 @@ def register_us1_handlers(
     dispatcher.register_handler("room.leave", handle_room_leave)
     dispatcher.register_handler("room.select_color", handle_room_select_color)
     dispatcher.register_disconnect_handler(handle_waiting_disconnect)
+
+
+def register_us2_handlers(
+    dispatcher: EventDispatcher,
+    match_service: MatchService,
+) -> None:
+    """Bind US2 match lifecycle, Berkeley sync, and turn-action events onto EventDispatcher (T033)."""
+
+    def handle_start_match(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        match_service.start_match(
+            session.user_id, request_id=envelope.get("request_id")
+        )
+
+    def handle_sync_client_time(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        _require_current_session(disp)
+        payload = envelope["payload"]
+        match_service.submit_sync_time(
+            socket_id,
+            sync_id=payload["sync_id"],
+            client_time_ms=payload["client_time_ms"],
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_roll_initial(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        match_service.roll_initial(
+            session.user_id, request_id=envelope.get("request_id")
+        )
+
+    def handle_roll_dice(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        match_service.roll_dice(
+            session.user_id, request_id=envelope.get("request_id")
+        )
+
+    def handle_move_token(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        match_service.move_token(
+            session.user_id,
+            moves=envelope["payload"]["moves"],
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_jail_choice(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        payload = envelope["payload"]
+        match_service.jail_choice(
+            session.user_id,
+            choice=payload["choice"],
+            move=payload.get("move"),
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_crown_token(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        match_service.crown_token(
+            session.user_id,
+            token_id=envelope["payload"]["token_id"],
+            request_id=envelope.get("request_id"),
+        )
+
+    dispatcher.register_handler("room.start_match", handle_start_match)
+    dispatcher.register_handler("time.sync_client_time", handle_sync_client_time)
+    dispatcher.register_handler("match.roll_initial", handle_roll_initial)
+    dispatcher.register_handler("match.roll_dice", handle_roll_dice)
+    dispatcher.register_handler("match.move_token", handle_move_token)
+    dispatcher.register_handler("match.jail_choice", handle_jail_choice)
+    dispatcher.register_handler("match.crown_token", handle_crown_token)

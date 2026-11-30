@@ -7,13 +7,19 @@ import contextlib
 import logging
 import socket
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from src.config import ServerConfig
 from src.network.client_thread import ClientThread, ConnectionRegistry
-from src.network.dispatcher import EventDispatcher, register_us1_handlers
-from src.repositories.sqlite_repo import SQLiteUserRepository
+from src.network.dispatcher import (
+    EventDispatcher,
+    register_us1_handlers,
+    register_us2_handlers,
+)
+from src.repositories.sqlite_repo import SQLiteMatchRepository, SQLiteUserRepository
 from src.services.auth_service import AuthService
+from src.services.match_service import MatchService
 from src.services.room_service import RoomService
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,12 +36,14 @@ class ParquesServer:
         *,
         ping_interval: float | None = 20.0,
         close_timeout: float = 1.0,
+        on_shutdown: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
         self.registry = registry or ConnectionRegistry()
         self.dispatcher = dispatcher
         self._ping_interval = ping_interval
         self._close_timeout = close_timeout
+        self._on_shutdown = on_shutdown
 
         self._server_sock: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
@@ -107,6 +115,9 @@ class ParquesServer:
         """Stop accepting connections, close active sockets, and join worker threads."""
         self._running = False
         self._stop_event.set()
+        if self._on_shutdown is not None:
+            with contextlib.suppress(Exception):
+                self._on_shutdown()
 
         if self._server_sock is not None:
             with contextlib.suppress(OSError):
@@ -149,17 +160,29 @@ def create_server(
 ) -> ParquesServer:
     """Build a ParquesServer wired with persistent repositories, services, and Session Guard."""
     user_repo = SQLiteUserRepository(config.db_path)
+    match_repo = SQLiteMatchRepository(config.db_path)
     auth_service = AuthService(user_repo)
     room_service = RoomService()
     registry = ConnectionRegistry()
     dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    match_service = MatchService(
+        user_repo=user_repo,
+        match_repo=match_repo,
+        auth_service=auth_service,
+        room_service=room_service,
+        dispatcher=dispatcher,
+        turn_timeout_seconds=config.turn_timeout_seconds,
+        berkeley_timeout_ms=config.berkeley_timeout_ms,
+    )
     register_us1_handlers(dispatcher, auth_service, room_service)
+    register_us2_handlers(dispatcher, match_service)
     return ParquesServer(
         config=config,
         dispatcher=dispatcher,
         registry=registry,
         ping_interval=ping_interval,
         close_timeout=close_timeout,
+        on_shutdown=match_service.shutdown,
     )
 
 
