@@ -263,3 +263,47 @@ def test_sqlite_persistence_and_error_translation(tmp_path: Path) -> None:
         reopened_users.get_by_username("ana")
     assert "sqlite" not in op_exc.value.message.lower()
     assert "no such table" not in op_exc.value.message.lower()
+
+
+def test_sqlite_cross_instance_username_race_translates_to_username_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent cross-instance IntegrityError on username translates to USERNAME_TAKEN."""
+    db_path = tmp_path / "race.db"
+    repo_a = SQLiteUserRepository(db_path)
+    repo_b = SQLiteUserRepository(db_path)
+
+    repo_a.create_user(_make_account("u-1", "ana"))
+
+    # Direct cross-instance lookup detects duplicate
+    with pytest.raises(DomainError) as direct_exc:
+        repo_b.create_user(_make_account("u-2", "ANA"))
+    assert direct_exc.value.code is ErrorCode.USERNAME_TAKEN
+
+    # Simulate race where INSERT hits IntegrityError after pre-check misses
+    original_open = repo_b._open_connection
+
+    class _RaceConn:
+        def __init__(self, real_conn: sqlite3.Connection) -> None:
+            self._conn = real_conn
+
+        def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+            if sql.lstrip().startswith("SELECT 1"):
+                # Pretend pre-check found nothing so INSERT collides with UNIQUE constraint
+                return self._conn.execute(
+                    "SELECT 1 FROM player_accounts WHERE 1 = 0"
+                )
+            return self._conn.execute(sql, params)
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def _racing_open():
+        with original_open() as real_conn:
+            yield _RaceConn(real_conn)
+
+    monkeypatch.setattr(repo_b, "_open_connection", _racing_open)
+    with pytest.raises(DomainError) as race_exc:
+        repo_b.create_user(_make_account("u-2", "ANA"))
+    assert race_exc.value.code is ErrorCode.USERNAME_TAKEN
+    monkeypatch.undo()

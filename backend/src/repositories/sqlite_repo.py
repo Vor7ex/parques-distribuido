@@ -157,7 +157,15 @@ class SQLiteUserRepository(_SQLiteBase, UserRepository):
                         account.created_at_ms,
                     ),
                 )
-        except DomainError:
+        except DomainError as exc:
+            if (
+                isinstance(exc.__cause__, sqlite3.IntegrityError)
+                and self.get_by_username(account.username) is not None
+            ):
+                raise DomainError(
+                    ErrorCode.USERNAME_TAKEN,
+                    "Username is already taken.",
+                ) from exc
             raise
         return account
 

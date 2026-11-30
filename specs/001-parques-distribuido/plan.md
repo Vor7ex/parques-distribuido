@@ -22,7 +22,7 @@ interactivo, envía eventos de carga mínima y procesa respuestas clasificadas e
 **Language/Version**: Backend Python `>= 3.11` (entorno verificado: `Python 3.14.10`); Frontend React `19` + TypeScript `~5.x` sobre Node.js `>= 20` (`v24.13.1`, `npm 11.10.1`).
 
 **Primary Dependencies**:
-- Backend: Biblioteca estándar de Python (`socket`, `threading`, `hashlib`, `secrets`, `json`, `sqlite3`, `uuid`, `time`) sin frameworks web opacos sobre hilos/sockets; adaptador opcional `psycopg` si se configura PostgreSQL (`RD-01`).
+- Backend: Biblioteca estándar de Python (`socket`, `threading`, `hashlib`, `secrets`, `json`, `sqlite3`, `uuid`, `time`) sin frameworks web opacos sobre hilos/sockets, junto con `websockets>=15.0` (`ServerConnection` síncrono basado en hilos sobre TCP propio) y `jsonschema>=4.19` para validación de contratos; adaptador opcional `psycopg` si se configura PostgreSQL (`RD-01`).
 - Frontend: `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `typescript`; SVG nativo + Pointer Events para tablero interactivo (selección y arrastre `IE-01`).
 
 **Storage**: `SQLite3` por defecto tras interfaz abstracta Repository (`UserRepository`, `MatchRepository`) intercambiable por `PostgreSQL` u otro motor sin modificar la lógica del juego (`RD-01`, `IE-03`).
@@ -91,7 +91,7 @@ backend/
 │   ├── server.py                  # Punto de entrada CLI y bucle accept() con hilos
 │   ├── config.py                  # Host, puerto, ruta BD, timeout 60s
 │   ├── network/
-│   │   ├── websocket_framing.py   # Handshake RFC 6455 + encode/decode JSON sobre socket TCP
+│   │   ├── websocket_framing.py   # Canal JSON sobre socket TCP vía ServerConnection (RFC 6455)
 │   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock para caídas de red
 │   │   └── dispatcher.py          # Global Exception Handler (try/except DomainError/schema/Exception -> server.error unicast) y enrutamiento broadcast
 │   ├── domain/
