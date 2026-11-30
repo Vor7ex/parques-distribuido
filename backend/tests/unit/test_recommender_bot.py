@@ -11,7 +11,6 @@ from typing import Any
 import jsonschema
 import pytest
 
-from src.ai.bot_player import BotPlayer
 from src.ai.recommender import HeuristicRecommender
 from src.domain.board_graph import BoardGraph
 from src.domain.entities import GameRoom, MoveRecommendation, Participant, Token
@@ -22,7 +21,6 @@ from src.network.dispatcher import (
     EventDispatcher,
     register_us1_handlers,
     register_us2_handlers,
-    register_us4_handlers,
 )
 from src.repositories.memory_repo import MemoryMatchRepository, MemoryUserRepository
 from src.services.auth_service import AuthService
@@ -183,6 +181,7 @@ def _setup_us4_stack(
     dice_values: list[int],
     *,
     bot_delay_seconds: float = 0.0,
+    use_bots: bool = True,
 ) -> tuple[
     EventDispatcher,
     AuthService,
@@ -208,7 +207,13 @@ def _setup_us4_stack(
     dispatcher = EventDispatcher(registry, auth_service=auth_service)
     rules_engine = RulesEngine(rng=_ScriptedRng(dice_values))
     recommender = HeuristicRecommender(graph=rules_engine.graph)
-    bot_player = BotPlayer(recommender=recommender, delay_seconds=bot_delay_seconds)
+    extra_kwargs: dict[str, Any] = {}
+    if use_bots:
+        from src.ai.bot_player import BotPlayer
+
+        extra_kwargs["bot_player"] = BotPlayer(
+            recommender=recommender, delay_seconds=bot_delay_seconds
+        )
     match_service = MatchService(
         user_repo=user_repo,
         match_repo=match_repo,
@@ -217,13 +222,16 @@ def _setup_us4_stack(
         dispatcher=dispatcher,
         rules_engine=rules_engine,
         recommender=recommender,
-        bot_player=bot_player,
         turn_timeout_seconds=60.0,
         berkeley_timeout_ms=1_500,
+        **extra_kwargs,
     )
     register_us1_handlers(dispatcher, auth_service, room_service)
     register_us2_handlers(dispatcher, match_service)
-    register_us4_handlers(dispatcher, room_service)
+    if use_bots:
+        from src.network.dispatcher import register_us4_handlers
+
+        register_us4_handlers(dispatcher, room_service)
     return dispatcher, auth_service, room_service, match_service, ch1, ch2, ch3
 
 
@@ -1077,7 +1085,7 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
         4, 4,  # Ana pair 3 -> WAIT_CROWN_CHOICE (pending_dice=None) -> unicast CROWN recommendation
     ]
     dispatcher, _auth, room_service, match_service, ch1, ch2, _ch3 = _setup_us4_stack(
-        dice_seq, bot_delay_seconds=0.0
+        dice_seq, bot_delay_seconds=0.0, use_bots=False
     )
 
     try:

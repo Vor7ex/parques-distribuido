@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from src.ai.recommender import HeuristicRecommender
 from src.domain.entities import GameRoom, MatchParticipantRecord, MatchRecord, Participant
 from src.domain.enums import RoomStatus, TurnPhase
 from src.domain.rules_engine import MoveOutcome, RulesEngine
@@ -46,6 +47,7 @@ class MatchService:
         room_service: RoomService,
         dispatcher: EventDispatcher,
         rules_engine: RulesEngine | None = None,
+        recommender: HeuristicRecommender | None = None,
         berkeley_coordinator: BerkeleyCoordinator | None = None,
         turn_semaphore: TurnSemaphore | None = None,
         turn_timer: TurnTimer | None = None,
@@ -58,6 +60,11 @@ class MatchService:
         self._room_service = room_service
         self._dispatcher = dispatcher
         self._rules = rules_engine if rules_engine is not None else RulesEngine()
+        self._recommender = (
+            recommender
+            if recommender is not None
+            else HeuristicRecommender(graph=self._rules.graph)
+        )
         self._berkeley = (
             berkeley_coordinator
             if berkeley_coordinator is not None
@@ -319,6 +326,48 @@ class MatchService:
                     reason=outcome.turn_reason or "NO_LEGAL_MOVES",
                     request_id=request_id,
                 )
+            elif not actor.is_bot and outcome.has_legal_moves:
+                self._emit_move_recommendation_locked(
+                    room,
+                    actor,
+                    dice=outcome.dice,
+                    request_id=request_id,
+                )
+
+    def _emit_move_recommendation_locked(
+        self,
+        room: GameRoom,
+        actor: Participant,
+        *,
+        dice: tuple[int, int],
+        request_id: str | None,
+    ) -> None:
+        rec = self._recommender.recommend(room, actor.participant_id, dice=dice)
+        if rec is None:
+            return
+        session = self._auth_service.get_session_by_user_id(actor.participant_id)
+        if session is None:
+            return
+        self._dispatcher.send_unicast(
+            socket_id=session.socket_id,
+            event="match.move_recommendation",
+            payload={
+                "recommendation_id": rec.recommendation_id,
+                "dice": list(rec.dice),
+                "action_kind": rec.action_kind,
+                "suggested_moves": [
+                    {
+                        "token_id": step.token_id,
+                        "from_node_id": step.from_node,
+                        "to_node_id": step.to_node,
+                        "steps": step.steps,
+                    }
+                    for step in rec.moves
+                ],
+                "justification": rec.justification,
+            },
+            request_id=request_id,
+        )
 
     def jail_choice(
         self,
