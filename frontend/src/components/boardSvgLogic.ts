@@ -447,6 +447,49 @@ export function buildHomeSpineLine(color: PlayerColor): {
   return { x1: start.x, y1: start.y, x2: meta.x, y2: meta.y };
 }
 
+const QUADRANT_BOUNDS: Record<
+  PlayerColor,
+  { minX: number; maxX: number; minY: number; maxY: number }
+> = {
+  BLUE: { minX: 70, maxX: 350, minY: 70, maxY: 350 },
+  YELLOW: { minX: 450, maxX: 730, minY: 70, maxY: 350 },
+  GREEN: { minX: 70, maxX: 350, minY: 450, maxY: 730 },
+  RED: { minX: 450, maxX: 730, minY: 450, maxY: 730 },
+};
+
+export function pickQuadrantDicePositions(
+  activeColor: PlayerColor | null,
+  tokenPoints: readonly Point2D[],
+): [Point2D, Point2D] {
+  const bounds = QUADRANT_BOUNDS[activeColor ?? 'RED'];
+  const isClearOfTokens = (pt: Point2D) =>
+    tokenPoints.every((t) => Math.hypot(pt.x - t.x, pt.y - t.y) >= 48);
+
+  const sample = (): Point2D => ({
+    x: bounds.minX + Math.random() * (bounds.maxX - bounds.minX),
+    y: bounds.minY + Math.random() * (bounds.maxY - bounds.minY),
+  });
+
+  for (let i = 0; i < 60; i += 1) {
+    const p1 = sample();
+    if (!isClearOfTokens(p1)) {
+      continue;
+    }
+    const p2 = sample();
+    if (!isClearOfTokens(p2)) {
+      continue;
+    }
+    if (Math.hypot(p1.x - p2.x, p1.y - p2.y) >= 64) {
+      return [p1, p2];
+    }
+  }
+
+  return [
+    { x: (bounds.minX + bounds.maxX) / 2 - 36, y: (bounds.minY + bounds.maxY) / 2 },
+    { x: (bounds.minX + bounds.maxX) / 2 + 36, y: (bounds.minY + bounds.maxY) / 2 },
+  ];
+}
+
 export function buildTokensByKeyMap(
   tokens: readonly TokenSnapshot[],
 ): Map<string, TokenSnapshot> {

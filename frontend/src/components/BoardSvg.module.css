@@ -115,14 +115,11 @@
 .boardDiceOverlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6rem;
   pointer-events: none;
 }
 
 .boardDie {
+  position: absolute;
   width: 56px;
   height: 56px;
   background-repeat: no-repeat;
@@ -132,11 +129,11 @@
 }
 
 .boardDieLeft {
-  transform: translate(-10px, 0) rotate(-6deg);
+  transform: translate(-50%, -50%) rotate(-6deg);
 }
 
 .boardDieRight {
-  transform: translate(10px, 0) rotate(7deg);
+  transform: translate(-50%, -50%) rotate(7deg);
 }
 
 .boardDieRolling {

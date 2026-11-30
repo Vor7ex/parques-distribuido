@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import rollingDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/dice_roll_numbers.png';
 import whiteDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/PixelDice_White.png';
 import { BOARD_VIEWBOX_SIZE } from '../contracts/boardLayout';
@@ -16,7 +17,10 @@ import {
   TargetsOverlayLayer,
   TokenPieceVisual,
 } from './BoardSvgLayers';
-import type { TokenRenderEntry } from './boardSvgLogic';
+import {
+  pickQuadrantDicePositions,
+  type TokenRenderEntry,
+} from './boardSvgLogic';
 import { useBoardInteraction } from './useBoardInteraction';
 
 export interface BoardSvgProps {
@@ -35,10 +39,40 @@ export interface BoardSvgProps {
   onCrownToken?: (tokenId: TokenId) => void;
 }
 
+function useBoardDiceState(
+  activeColor: PlayerColor | null,
+  isDiceRolling: boolean,
+  selectedTokenId: TokenId | null,
+  tokenPoints: ReadonlyArray<{ x: number; y: number }>,
+) {
+  const [prevRolling, setPrevRolling] = useState(isDiceRolling);
+  const [prevColor, setPrevColor] = useState(activeColor);
+  const [diceDismissed, setDiceDismissed] = useState(false);
+  const [dicePositions, setDicePositions] = useState(() =>
+    pickQuadrantDicePositions(activeColor, tokenPoints),
+  );
+
+  if (isDiceRolling !== prevRolling || activeColor !== prevColor) {
+    setPrevRolling(isDiceRolling);
+    setPrevColor(activeColor);
+    if (isDiceRolling || activeColor !== prevColor) {
+      setDiceDismissed(false);
+      setDicePositions(pickQuadrantDicePositions(activeColor, tokenPoints));
+    }
+  }
+
+  if (selectedTokenId && !diceDismissed && !isDiceRolling) {
+    setDiceDismissed(true);
+  }
+
+  return { diceDismissed, dicePositions };
+}
+
 export function BoardSvg({
   tokens,
   localParticipantId,
   activeParticipantId,
+  activeColor,
   turnPhase,
   pendingDice,
   recommendedMoves,
@@ -88,6 +122,13 @@ export function BoardSvg({
       />
     );
   };
+
+  const { diceDismissed, dicePositions } = useBoardDiceState(
+    activeColor,
+    isDiceRolling,
+    board.selectedTokenId,
+    [...board.passiveTokens, ...board.activeTokens].map((entry) => entry.pos),
+  );
 
   return (
     <div className={styles.wrapper}>
@@ -155,20 +196,25 @@ export function BoardSvg({
             </g>
           )}
         </svg>
-        {(diceOverlay || isDiceRolling) && (
+        {(diceOverlay || isDiceRolling) && !diceDismissed && (
           <div className={styles.boardDiceOverlay} aria-hidden="true">
-            {[diceOverlay?.[0] ?? 1, diceOverlay?.[1] ?? 1].map((val, idx) => (
-              <span
-                key={idx}
-                className={`${styles.boardDie} ${idx === 0 ? styles.boardDieLeft : styles.boardDieRight} ${isDiceRolling ? styles.boardDieRolling : ''}`}
-                style={{
-                  backgroundImage: `url(${isDiceRolling ? rollingDiceSprite : whiteDiceSprite})`,
-                  backgroundPosition: isDiceRolling
-                    ? undefined
-                    : `${(val - 1) * 20}% 0%`,
-                }}
-              />
-            ))}
+            {[diceOverlay?.[0] ?? 1, diceOverlay?.[1] ?? 1].map((val, idx) => {
+              const pos = dicePositions[idx];
+              return (
+                <span
+                  key={idx}
+                  className={`${styles.boardDie} ${idx === 0 ? styles.boardDieLeft : styles.boardDieRight} ${isDiceRolling ? styles.boardDieRolling : ''}`}
+                  style={{
+                    left: `${(pos.x / BOARD_VIEWBOX_SIZE) * 100}%`,
+                    top: `${(pos.y / BOARD_VIEWBOX_SIZE) * 100}%`,
+                    backgroundImage: `url(${isDiceRolling ? rollingDiceSprite : whiteDiceSprite})`,
+                    backgroundPosition: isDiceRolling
+                      ? undefined
+                      : `${(val - 1) * 20}% 0%`,
+                  }}
+                />
+              );
+            })}
           </div>
         )}
       </div>
