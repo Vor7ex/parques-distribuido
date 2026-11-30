@@ -107,9 +107,9 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Backend (Desarrollador Backend — Python)
 
-- [ ] T026 [P] [US2] Backend: Crear pruebas unitarias del grafo dirigido de 101 nodos (`68` externos, `28` pasillos, `4` cárceles, `1` `META`), bifurcaciones por color y conteo exacto de `71` pasos en `backend/tests/unit/test_board_graph.py`
-- [ ] T027 [P] [US2] Backend: Crear pruebas unitarias del motor de reglas (tirada inicial 2 dados y empates, cárcel 4/3/1-2 fichas con `EXIT_ALL` único en 3, suma/división/dado único parcial, captura solo destino final, zonas inmunes, 3 pares y meta) en `backend/tests/unit/test_rules_engine.py`
-- [ ] T028 [P] [US2] Backend: Crear pruebas de integración para sincronización temporal Berkeley y expiración de turno a los 60s sin jugada automática en `backend/tests/integration/test_berkeley_sync.py`
+- [X] T026 [P] [US2] Backend: Crear pruebas unitarias del grafo dirigido de 101 nodos (`68` externos, `28` pasillos, `4` cárceles, `1` `META`), bifurcaciones por color y conteo exacto de `71` pasos en `backend/tests/unit/test_board_graph.py`
+- [X] T027 [P] [US2] Backend: Crear pruebas unitarias del motor de reglas (tirada inicial 2 dados y empates, cárcel 4/3/1-2 fichas con `EXIT_ALL` único en 3, suma/división/dado único parcial, captura solo destino final, zonas inmunes, 3 pares y meta) en `backend/tests/unit/test_rules_engine.py`
+- [X] T028 [P] [US2] Backend: Crear pruebas de integración para sincronización temporal Berkeley y expiración de turno a los 60s sin jugada automática en `backend/tests/integration/test_berkeley_sync.py`
 - [ ] T029 [US2] Backend: Implementar grafo dirigido de 101 nodos y listas de adyacencia por color en `backend/src/domain/board_graph.py` aplicando `data-model.md` (`Token.token_id`, `Token.owner_color`, `Token.node_id`, `Token.steps_from_salida`, `Token.is_finished`)
 - [ ] T030 [US2] Backend: Implementar `TurnSemaphore` (`threading.Semaphore(1)` + `RLock` corto) y `TurnTimer` de 60s con paso automático sin movimientos en `backend/src/domain/turn_semaphore.py` aplicando `data-model.md` (`GameRoom.turn_order`, `GameRoom.active_turn_index`, `GameRoom.turn_phase`, `GameRoom.turn_deadline_ms`)
 - [ ] T031 [US2] Backend: Implementar coordinador de sincronización temporal Algoritmo de Berkeley (`time.sync_request`, `time.sync_client_time`, `time.sync_adjustment`) en `backend/src/sync/berkeley.py` aplicando `data-model.md` (`ClientSession.clock_offset_ms`, `GameRoom.synced_epoch_offset_ms`, `GameRoom.started_at_ms`)
