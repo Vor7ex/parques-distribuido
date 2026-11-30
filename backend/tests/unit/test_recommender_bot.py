@@ -714,7 +714,7 @@ def test_human_receives_unicast_recommendation_and_bot_plays_autonomously() -> N
     # Sequence:
     # - Initial roll: Ana (RED) rolls (5, 4)=9, Luis (YELLOW) rolls (2, 1)=3, Bot (BLUE) rolls (3, 3)=6 -> Ana wins!
     # - Ana's turn: rolls (6, 6) -> 4 in jail auto-exit, retains turn -> rolls (2, 3) -> moves token 0.
-    # - Luis's turn: rolls (1, 2) -> all in jail, no legal moves -> passes to Bot (BLUE)!
+    # - Luis's turn: 4 in jail -> rolls 3 failed attempts (1, 2), (1, 3), (1, 4) -> passes to Bot (BLUE)!
     # - Bot's turn: autonomously rolls (4, 4) -> 4 in jail auto-exit, retains turn -> rolls (2, 1) -> moves token 0!
     dice_seq = [
         5, 4,  # Ana initial
@@ -722,7 +722,9 @@ def test_human_receives_unicast_recommendation_and_bot_plays_autonomously() -> N
         3, 3,  # Bot initial (autonomous)
         6, 6,  # Ana turn 1: auto-exit all 4
         2, 3,  # Ana turn 1: regular roll -> receives unicast recommendation
-        1, 2,  # Luis turn: all in jail -> no legal moves (no recommendation)
+        1, 2,  # Luis jail attempt 1
+        1, 3,  # Luis jail attempt 2
+        1, 4,  # Luis jail attempt 3 -> passes turn to Bot
         4, 4,  # Bot turn: auto-exit all 4 (autonomous)
         2, 1,  # Bot turn: regular roll -> moves autonomously!
     ]
@@ -883,20 +885,21 @@ def test_human_receives_unicast_recommendation_and_bot_plays_autonomously() -> N
             },
         )
 
-        # Luis rolls (1, 2) with all 4 in jail -> no legal moves -> Bot (BLUE) takes turn autonomously!
+        # Luis rolls 3 failed attempts with all 4 in jail -> passes to Bot (BLUE) -> Bot acts autonomously!
         rec_count_before_luis_and_bot = len(
             [m for m in ch1.sent + ch2.sent if m["event"] == "match.move_recommendation"]
         )
-        dispatcher.dispatch(
-            "sock-2",
-            {
-                "event": "match.roll_dice",
-                "request_id": "r3",
-                "session_token": tok2,
-                "room_id": "global",
-                "payload": {},
-            },
-        )
+        for attempt in range(3):
+            dispatcher.dispatch(
+                "sock-2",
+                {
+                    "event": "match.roll_dice",
+                    "request_id": f"r3-{attempt}",
+                    "session_token": tok2,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
 
         # Wait briefly if Bot runs on background thread/timer even with 0.0s delay.
         deadline = time.monotonic() + 2.0
@@ -951,14 +954,16 @@ def test_bot_handles_three_consecutive_pairs_crown_autonomously() -> None:
     """Bot reaching 3 consecutive pairs executes CROWN autonomously and passes turn."""
     # Ana (RED) vs Bot (YELLOW):
     # - Initial: Ana (6, 5)=11, Bot (1, 1)=2 -> Ana wins.
-    # - Ana rolls (1, 2) -> all 4 in jail, no legal moves -> Bot's turn!
+    # - Ana rolls 3 failed jail attempts (1, 2), (1, 3), (1, 4) -> passes to Bot!
     # - Bot rolls (2, 2) -> auto-exit all 4; retains turn.
     # - Bot rolls (3, 3) -> moves token(s) 6 steps; retains turn (consecutive_pairs=2).
     # - Bot rolls (4, 4) -> 3rd consecutive pair -> WAIT_CROWN_CHOICE -> Bot crowns autonomously -> turn passes to Ana!
     dice_seq = [
         6, 5,  # Ana initial
         1, 1,  # Bot initial
-        1, 2,  # Ana turn -> passes
+        1, 2,  # Ana jail attempt 1
+        1, 3,  # Ana jail attempt 2
+        1, 4,  # Ana jail attempt 3 -> passes
         2, 2,  # Bot pair 1 -> auto-exit all 4
         3, 3,  # Bot pair 2 -> move
         4, 4,  # Bot pair 3 -> WAIT_CROWN_CHOICE -> autonomous CROWN
@@ -1036,17 +1041,18 @@ def test_bot_handles_three_consecutive_pairs_crown_autonomously() -> None:
             },
         )
 
-        # Ana rolls (1, 2) -> passes to Bot -> Bot plays 3 pairs + CROWN autonomously.
-        dispatcher.dispatch(
-            "sock-1",
-            {
-                "event": "match.roll_dice",
-                "request_id": "r1",
-                "session_token": tok1,
-                "room_id": "global",
-                "payload": {},
-            },
-        )
+        # Ana rolls 3 failed jail attempts -> passes to Bot -> Bot plays 3 pairs + CROWN autonomously.
+        for attempt in range(3):
+            dispatcher.dispatch(
+                "sock-1",
+                {
+                    "event": "match.roll_dice",
+                    "request_id": f"r1-{attempt}",
+                    "session_token": tok1,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
 
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
@@ -1232,3 +1238,142 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
         assert [m for m in ch2.sent if m["event"] == "match.move_recommendation"] == []
     finally:
         match_service.shutdown()
+
+
+def test_bot_retries_four_in_jail_up_to_three_attempts_autonomously() -> None:
+    """Bot with 4 tokens in jail autonomously exhausts 3 failed attempts and passes turn."""
+    dice_seq = [
+        6, 5,  # Ana initial -> wins
+        1, 1,  # Bot initial
+        1, 2,  # Ana fail 1
+        1, 3,  # Ana fail 2
+        1, 4,  # Ana fail 3 -> Bot turn
+        2, 3,  # Bot fail 1 (jail_attempts_left -> 2)
+        3, 4,  # Bot fail 2 (jail_attempts_left -> 1)
+        4, 5,  # Bot fail 3 -> passes turn back to Ana
+    ]
+    dispatcher, _auth, room_service, match_service, ch1, _ch2, _ch3 = _setup_us4_stack(
+        dice_seq, bot_delay_seconds=0.0
+    )
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Jail3")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "RED"},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.add_bot",
+                "request_id": "ab1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "YELLOW"},
+            },
+        )
+        bot_id = next(p.participant_id for p in room_service.room.participants if p.is_bot)
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "start",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync1 = next(m for m in reversed(ch1.sent) if m["event"] == "time.sync_request")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "s1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {
+                    "sync_id": sync1["payload"]["sync_id"],
+                    "client_time_ms": sync1["payload"]["server_t0_ms"],
+                },
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_initial",
+                "request_id": "init-1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        for attempt in range(3):
+            dispatcher.dispatch(
+                "sock-1",
+                {
+                    "event": "match.roll_dice",
+                    "request_id": f"ana-fail-{attempt}",
+                    "session_token": tok1,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            bot_rolls = [
+                m
+                for m in ch1.sent
+                if m["event"] == "match.dice_rolled"
+                and m["payload"]["participant_id"] == bot_id
+            ]
+            if (
+                len(bot_rolls) == 3
+                and room_service.room.turn_order[room_service.room.active_turn_index]
+                == u1
+            ):
+                break
+            time.sleep(0.01)
+
+        bot_rolls = [
+            m
+            for m in ch1.sent
+            if m["event"] == "match.dice_rolled"
+            and m["payload"]["participant_id"] == bot_id
+        ]
+        assert len(bot_rolls) == 3
+        assert room_service.room.turn_order[room_service.room.active_turn_index] == u1
+    finally:
+        match_service.shutdown()
+
+
+def test_create_server_wires_us4_bot_handlers(tmp_path: Path) -> None:
+    """Composition root create_server() registers room.add_bot and room.remove_bot."""
+    from src.config import ServerConfig
+    from src.server import create_server
+
+    server = create_server(
+        ServerConfig(host="127.0.0.1", port=0, db_path=tmp_path / "us4.db")
+    )
+    try:
+        assert server.dispatcher.get_handler("room.add_bot") is not None
+        assert server.dispatcher.get_handler("room.remove_bot") is not None
+    finally:
+        server.shutdown()

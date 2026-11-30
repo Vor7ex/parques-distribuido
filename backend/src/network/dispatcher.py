@@ -508,3 +508,41 @@ def register_us2_handlers(
     dispatcher.register_handler("match.jail_choice", handle_jail_choice)
     dispatcher.register_handler("match.crown_token", handle_crown_token)
     dispatcher.register_disconnect_handler(match_service.handle_disconnect)
+
+
+def register_us4_handlers(
+    dispatcher: EventDispatcher,
+    room_service: RoomService,
+) -> None:
+    """Bind US4 autonomous Bot lobby management events onto EventDispatcher (T043)."""
+
+    def handle_add_bot(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        room_service.add_bot(
+            session.user_id,
+            color=envelope["payload"].get("color"),
+        )
+        disp.send_broadcast(
+            event="room.state_updated",
+            payload=room_service.state_payload(),
+            request_id=envelope.get("request_id"),
+        )
+
+    def handle_remove_bot(
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        room_service.remove_bot(
+            session.user_id,
+            participant_id=envelope["payload"]["participant_id"],
+        )
+        disp.send_broadcast(
+            event="room.state_updated",
+            payload=room_service.state_payload(),
+            request_id=envelope.get("request_id"),
+        )
+
+    dispatcher.register_handler("room.add_bot", handle_add_bot)
+    dispatcher.register_handler("room.remove_bot", handle_remove_bot)

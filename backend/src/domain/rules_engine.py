@@ -386,6 +386,15 @@ class RulesEngine:
         state.round_rolls.clear()
         return None
 
+    def pending_initial_participants(self, room: GameRoom) -> list[str]:
+        """Return participant_ids still expected to roll in the active INITIAL_ROLL round."""
+        if room.status is not RoomStatus.INITIAL_ROLL:
+            return []
+        state = self._initial_states.get(id(room))
+        if state is None:
+            return self._connected_initial_eligible(room)
+        return [pid for pid in state.eligible_ids if pid not in state.round_rolls]
+
     def advance_turn_after_disconnect(self, room: GameRoom) -> str:
         """Clear pending turn state and advance turn rightward after active player disconnect."""
         return self._advance_turn(room)

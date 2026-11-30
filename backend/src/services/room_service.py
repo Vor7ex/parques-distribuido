@@ -9,6 +9,19 @@ from src.domain.entities import GameRoom, Participant
 from src.domain.enums import ErrorCode, PlayerColor, RoomStatus
 from src.domain.exceptions import DomainError
 
+_BOT_DISPLAY_NAMES: dict[PlayerColor, str] = {
+    PlayerColor.RED: "Bot Rojo",
+    PlayerColor.YELLOW: "Bot Amarillo",
+    PlayerColor.BLUE: "Bot Azul",
+    PlayerColor.GREEN: "Bot Verde",
+}
+_COLOR_ORDER: tuple[PlayerColor, ...] = (
+    PlayerColor.RED,
+    PlayerColor.YELLOW,
+    PlayerColor.BLUE,
+    PlayerColor.GREEN,
+)
+
 
 class RoomService:
     """Thread-safe manager for the singleton 'global' game room."""
@@ -134,21 +147,100 @@ class RoomService:
             self._remove_and_reassign_host(participant_id)
             return True
 
+    def add_bot(
+        self,
+        requester_user_id: str,
+        color: PlayerColor | str | None = None,
+    ) -> GameRoom:
+        """Add an autonomous Bot participant with unique color (host only, WAITING)."""
+        resolved_color: PlayerColor | None = None
+        if color is not None:
+            try:
+                resolved_color = (
+                    color if isinstance(color, PlayerColor) else PlayerColor(color)
+                )
+            except ValueError as exc:
+                raise DomainError(
+                    ErrorCode.INVALID_PAYLOAD,
+                    "Invalid Bot color requested.",
+                    related_event="room.add_bot",
+                ) from exc
+
+        with self._lock:
+            self._require_host_waiting(
+                requester_user_id,
+                related_event="room.add_bot",
+                phase_msg="Bots can only be added while the room is waiting.",
+                host_msg="Only the room host can add Bots.",
+            )
+            if len(self._room.participants) >= 4:
+                raise DomainError(
+                    ErrorCode.ROOM_FULL,
+                    "The game room already has the maximum of 4 participants.",
+                    related_event="room.add_bot",
+                )
+
+            taken_colors = {
+                p.color for p in self._room.participants if p.color is not None
+            }
+            if resolved_color is None:
+                resolved_color = next(
+                    (c for c in _COLOR_ORDER if c not in taken_colors),
+                    None,
+                )
+                if resolved_color is None:
+                    raise DomainError(
+                        ErrorCode.ROOM_FULL,
+                        "No colors remain available in the room.",
+                        related_event="room.add_bot",
+                    )
+            elif resolved_color in taken_colors:
+                raise DomainError(
+                    ErrorCode.COLOR_TAKEN,
+                    f"Color {resolved_color.value} is already taken by another participant.",
+                    related_event="room.add_bot",
+                )
+
+            bot = Participant(
+                participant_id=f"bot_{resolved_color.value.lower()}",
+                display_name=_BOT_DISPLAY_NAMES[resolved_color],
+                is_bot=True,
+                color=resolved_color,
+                connection_status="CONNECTED",
+            )
+            self._room.participants.append(bot)
+            return self._room
+
+    def remove_bot(
+        self, requester_user_id: str, participant_id: str
+    ) -> GameRoom:
+        """Remove an existing Bot participant from the WAITING room (host only)."""
+        with self._lock:
+            self._require_host_waiting(
+                requester_user_id,
+                related_event="room.remove_bot",
+                phase_msg="Bots can only be removed while the room is waiting.",
+                host_msg="Only the room host can remove Bots.",
+            )
+            target = self._find_participant(participant_id)
+            if target is None or not target.is_bot:
+                raise DomainError(
+                    ErrorCode.INVALID_PAYLOAD,
+                    "Requested Bot participant was not found in the room.",
+                    related_event="room.remove_bot",
+                )
+            self._remove_and_reassign_host(participant_id)
+            return self._room
+
     def validate_can_start(self, requester_user_id: str) -> GameRoom:
         """Verify host permission, 2..4 participant count, and unique assigned colors."""
         with self._lock:
-            if self._room.status is not RoomStatus.WAITING:
-                raise DomainError(
-                    ErrorCode.INVALID_PHASE,
-                    "Match can only start while the room is in WAITING status.",
-                    related_event="room.start_match",
-                )
-            if self._room.host_user_id != requester_user_id:
-                raise DomainError(
-                    ErrorCode.FORBIDDEN_NOT_HOST,
-                    "Only the room host can start the match.",
-                    related_event="room.start_match",
-                )
+            self._require_host_waiting(
+                requester_user_id,
+                related_event="room.start_match",
+                phase_msg="Match can only start while the room is in WAITING status.",
+                host_msg="Only the room host can start the match.",
+            )
             if len(self._room.participants) < 2:
                 raise DomainError(
                     ErrorCode.NOT_ENOUGH_PLAYERS,
@@ -162,6 +254,27 @@ class RoomService:
                     related_event="room.start_match",
                 )
             return self._room
+
+    def _require_host_waiting(
+        self,
+        requester_user_id: str,
+        *,
+        related_event: str,
+        phase_msg: str,
+        host_msg: str,
+    ) -> None:
+        if self._room.status is not RoomStatus.WAITING:
+            raise DomainError(
+                ErrorCode.INVALID_PHASE,
+                phase_msg,
+                related_event=related_event,
+            )
+        if self._room.host_user_id != requester_user_id:
+            raise DomainError(
+                ErrorCode.FORBIDDEN_NOT_HOST,
+                host_msg,
+                related_event=related_event,
+            )
 
     def state_payload(self) -> dict[str, Any]:
         """Build a schema-compliant room.state_updated payload snapshot."""

@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from src.ai.bot_player import BotPlayer
 from src.ai.recommender import HeuristicRecommender
 from src.domain.entities import GameRoom, MatchParticipantRecord, MatchRecord, Participant
 from src.domain.enums import RoomStatus, TurnPhase
@@ -48,6 +49,7 @@ class MatchService:
         dispatcher: EventDispatcher,
         rules_engine: RulesEngine | None = None,
         recommender: HeuristicRecommender | None = None,
+        bot_player: BotPlayer | None = None,
         berkeley_coordinator: BerkeleyCoordinator | None = None,
         turn_semaphore: TurnSemaphore | None = None,
         turn_timer: TurnTimer | None = None,
@@ -64,6 +66,11 @@ class MatchService:
             recommender
             if recommender is not None
             else HeuristicRecommender(graph=self._rules.graph)
+        )
+        self._bot_player = (
+            bot_player
+            if bot_player is not None
+            else BotPlayer(recommender=self._recommender, delay_seconds=0.7)
         )
         self._berkeley = (
             berkeley_coordinator
@@ -82,6 +89,8 @@ class MatchService:
         self._active_sync_id: str | None = None
         self._sync_sockets: list[str] = []
         self._berkeley_timer: threading.Timer | None = None
+        self._bot_timer: threading.Timer | None = None
+        self._draining_bot_initial_rolls: bool = False
         self._captures_by_participant: dict[str, int] = {}
         self._disconnected_tokens_in_meta: dict[str, int] = {}
         self._turn_generation: int = 0
@@ -92,8 +101,14 @@ class MatchService:
         """Expose underlying RoomService."""
         return self._room_service
 
+    def _cancel_bot_timer_locked(self) -> None:
+        if self._bot_timer is not None:
+            self._bot_timer.cancel()
+            self._bot_timer = None
+
     def _reset_active_timers_locked(self) -> None:
         self._cancel_berkeley_timer_locked()
+        self._cancel_bot_timer_locked()
         self._active_sync_id = None
         self._sync_sockets = []
         self._turn_generation += 1
@@ -243,6 +258,7 @@ class MatchService:
             },
             request_id=request_id,
         )
+        self._drain_bot_initial_rolls_locked(room)
 
     def roll_initial(
         self, participant_id: str, *, request_id: str | None = None
@@ -272,6 +288,27 @@ class MatchService:
                     reason="INITIAL_WINNER",
                     request_id=request_id,
                 )
+            elif not self._draining_bot_initial_rolls:
+                self._drain_bot_initial_rolls_locked(room)
+
+    def _drain_bot_initial_rolls_locked(self, room: GameRoom) -> None:
+        self._draining_bot_initial_rolls = True
+        try:
+            while room.status is RoomStatus.INITIAL_ROLL and not self._is_shutdown:
+                pending = self._rules.pending_initial_participants(room)
+                if not pending:
+                    break
+                pending_parts = [self._find_participant(room, pid) for pid in pending]
+                if any(p is not None and not p.is_bot for p in pending_parts):
+                    break
+                next_bot = next(
+                    (p for p in pending_parts if p is not None and p.is_bot), None
+                )
+                if next_bot is None:
+                    break
+                self.roll_initial(next_bot.participant_id, request_id=None)
+        finally:
+            self._draining_bot_initial_rolls = False
 
     def roll_dice(
         self, participant_id: str, *, request_id: str | None = None
@@ -326,7 +363,9 @@ class MatchService:
                     reason=outcome.turn_reason or "NO_LEGAL_MOVES",
                     request_id=request_id,
                 )
-            elif not actor.is_bot and outcome.has_legal_moves:
+            elif actor.is_bot:
+                self._schedule_bot_step_locked(room, actor.participant_id)
+            elif outcome.has_legal_moves:
                 self._emit_move_recommendation_locked(
                     room,
                     actor,
@@ -478,6 +517,7 @@ class MatchService:
 
         self._semaphore.force_release()
         self._semaphore.try_acquire(participant_id)
+        self._cancel_bot_timer_locked()
         self._turn_generation += 1
         generation = self._turn_generation
 
@@ -510,6 +550,42 @@ class MatchService:
             },
             request_id=request_id,
         )
+        if participant.is_bot and not self._is_shutdown:
+            self._schedule_bot_step_locked(room, participant.participant_id)
+
+    def _schedule_bot_step_locked(self, room: GameRoom, bot_id: str) -> None:
+        if self._is_shutdown or room.status is not RoomStatus.IN_PROGRESS:
+            return
+        self._cancel_bot_timer_locked()
+        self._turn_generation += 1
+        generation = self._turn_generation
+        match_id = room.match_id
+        self._bot_timer = self._bot_player.schedule(
+            lambda m=match_id, g=generation, b=bot_id: self._on_bot_step(m, g, b)
+        )
+
+    def _on_bot_step(
+        self, expected_match_id: str | None, expected_generation: int, bot_id: str
+    ) -> None:
+        with self._room_service.lock:
+            if self._is_shutdown:
+                return
+            room = self._room_service.room
+            if (
+                room.status is not RoomStatus.IN_PROGRESS
+                or room.match_id != expected_match_id
+                or self._turn_generation != expected_generation
+                or not room.turn_order
+                or room.turn_order[room.active_turn_index] != bot_id
+            ):
+                return
+
+            if room.turn_phase is TurnPhase.WAIT_ROLL:
+                self.roll_dice(bot_id, request_id=None)
+                return
+
+            if room.turn_phase in (TurnPhase.WAIT_ACTION, TurnPhase.WAIT_CROWN_CHOICE):
+                self._bot_player.execute_turn(self, room, bot_id)
 
     def _on_turn_timeout(self, expected_match_id: str | None, expected_generation: int) -> None:
         with self._room_service.lock:
@@ -649,6 +725,8 @@ class MatchService:
                     reason="INITIAL_WINNER",
                     request_id=None,
                 )
+            else:
+                self._drain_bot_initial_rolls_locked(room)
             return
 
         if room.status is RoomStatus.IN_PROGRESS:

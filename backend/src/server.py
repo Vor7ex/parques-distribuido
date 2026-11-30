@@ -16,6 +16,7 @@ from src.network.dispatcher import (
     EventDispatcher,
     register_us1_handlers,
     register_us2_handlers,
+    register_us4_handlers,
 )
 from src.repositories.sqlite_repo import SQLiteMatchRepository, SQLiteUserRepository
 from src.services.auth_service import AuthService
@@ -176,6 +177,7 @@ def create_server(
     )
     register_us1_handlers(dispatcher, auth_service, room_service)
     register_us2_handlers(dispatcher, match_service)
+    register_us4_handlers(dispatcher, room_service)
     return ParquesServer(
         config=config,
         dispatcher=dispatcher,
