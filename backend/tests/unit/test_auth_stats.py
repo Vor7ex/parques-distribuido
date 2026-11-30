@@ -10,10 +10,9 @@ import pytest
 from src.domain.enums import ErrorCode, PlayerColor, RoomStatus
 from src.domain.exceptions import DomainError
 from src.network.client_thread import ConnectionRegistry
-from src.network.dispatcher import EventDispatcher, register_us1_handlers
+from src.network.dispatcher import EventDispatcher
 from src.repositories.memory_repo import MemoryUserRepository
 from src.services.auth_service import AuthService
-from src.services.room_service import RoomService
 
 
 class _RecordingChannel:
@@ -34,7 +33,9 @@ def _make_auth_service() -> AuthService:
     return AuthService(MemoryUserRepository())
 
 
-def _make_room_service() -> RoomService:
+def _make_room_service():
+    from src.services.room_service import RoomService
+
     return RoomService()
 
 
@@ -278,6 +279,8 @@ def test_validate_can_start_checks_host_player_count_and_colors() -> None:
 
 def test_us1_dispatcher_routes_unicast_responses_and_room_broadcast() -> None:
     """US1 events emit schema-valid unicast auth replies, room.state_updated broadcasts, and unicast errors."""
+    from src.network.dispatcher import register_us1_handlers
+
     registry = ConnectionRegistry()
     ch1 = _RecordingChannel()
     ch2 = _RecordingChannel()
