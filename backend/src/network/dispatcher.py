@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from src.services.auth_service import AuthService
     from src.services.match_service import MatchService
     from src.services.room_service import RoomService
+    from src.services.stats_service import StatsService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -546,3 +547,28 @@ def register_us4_handlers(
 
     dispatcher.register_handler("room.add_bot", handle_add_bot)
     dispatcher.register_handler("room.remove_bot", handle_remove_bot)
+
+
+def register_us5_handlers(
+    dispatcher: EventDispatcher,
+    stats_service: StatsService,
+) -> None:
+    """Bind US5 private statistics query events onto EventDispatcher (T048)."""
+
+    def handle_stats_query(
+        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        session = _require_current_session(disp)
+        payload = envelope["payload"]
+        stats_payload = stats_service.query_stats(
+            session.user_id,
+            target_username=payload.get("target_username"),
+        )
+        disp.send_unicast(
+            socket_id=socket_id,
+            event="stats.response",
+            payload=stats_payload,
+            request_id=envelope.get("request_id"),
+        )
+
+    dispatcher.register_handler("stats.query", handle_stats_query)

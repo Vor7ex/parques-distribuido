@@ -17,11 +17,13 @@ from src.network.dispatcher import (
     register_us1_handlers,
     register_us2_handlers,
     register_us4_handlers,
+    register_us5_handlers,
 )
 from src.repositories.sqlite_repo import SQLiteMatchRepository, SQLiteUserRepository
 from src.services.auth_service import AuthService
 from src.services.match_service import MatchService
 from src.services.room_service import RoomService
+from src.services.stats_service import StatsService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -175,9 +177,11 @@ def create_server(
         turn_timeout_seconds=config.turn_timeout_seconds,
         berkeley_timeout_ms=config.berkeley_timeout_ms,
     )
+    stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
     register_us1_handlers(dispatcher, auth_service, room_service)
     register_us2_handlers(dispatcher, match_service)
     register_us4_handlers(dispatcher, room_service)
+    register_us5_handlers(dispatcher, stats_service)
     return ParquesServer(
         config=config,
         dispatcher=dispatcher,

@@ -176,8 +176,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Backend (Desarrollador Backend — Python)
 
-- [ ] T047 [P] [US5] Backend: Ampliar pruebas unitarias para historial reciente (máx. 10), Top 10 leaderboard y cálculo de probabilidad (incluyendo jugador con 0 partidas) en `backend/tests/unit/test_auth_stats.py`
-- [ ] T048 [US5] Backend: Implementar servicio de estadísticas (`stats.query` → `stats.response` `unicast`, últimos 10 y Top 10) en `backend/src/services/stats_service.py`, conectarlo en `backend/src/network/dispatcher.py` (consumiendo `disp.current_session` bajo `requires_auth=True`) y en `create_server()` de `backend/src/server.py` aplicando `data-model.md` (`PlayerAccount.matches_played`, `PlayerAccount.matches_won`, `MatchRecord.winner_user_id`, `MatchRecord.winner_name`, `MatchRecord.ended_at_ms`, `MatchParticipantRecord.tokens_in_meta`, `MatchParticipantRecord.captures_made`)
+- [X] T047 [P] [US5] Backend: Ampliar pruebas unitarias para historial reciente (máx. 10), Top 10 leaderboard y cálculo de probabilidad (incluyendo jugador con 0 partidas) en `backend/tests/unit/test_auth_stats.py`
+- [X] T048 [US5] Backend: Implementar servicio de estadísticas (`stats.query` → `stats.response` `unicast`, últimos 10 y Top 10) en `backend/src/services/stats_service.py`, conectarlo en `backend/src/network/dispatcher.py` (consumiendo `disp.current_session` bajo `requires_auth=True`) y en `create_server()` de `backend/src/server.py` aplicando `data-model.md` (`PlayerAccount.matches_played`, `PlayerAccount.matches_won`, `MatchRecord.winner_user_id`, `MatchRecord.winner_name`, `MatchRecord.ended_at_ms`, `MatchParticipantRecord.tokens_in_meta`, `MatchParticipantRecord.captures_made`)
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 

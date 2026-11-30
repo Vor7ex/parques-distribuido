@@ -632,3 +632,326 @@ def test_session_guard_avoids_redundant_validate_session_in_room_handlers(
     )
 
     assert validate_calls == 3
+
+
+# ---------------------------------------------------------------------------
+# StatsService & US5 dispatcher tests (T047)
+# ---------------------------------------------------------------------------
+
+
+def test_stats_service_personal_history_caps_at_10_most_recent_matches() -> None:
+    """Personal history returns at most 10 matches ordered newest-first."""
+    from src.domain.entities import MatchParticipantRecord, MatchRecord
+    from src.repositories.memory_repo import MemoryMatchRepository, MemoryUserRepository
+    from src.services.stats_service import StatsService
+
+    user_repo = MemoryUserRepository()
+    match_repo = MemoryMatchRepository()
+    auth_service = AuthService(user_repo)
+    stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
+
+    ana = auth_service.register("Ana_01", "secret123")
+    carlos = auth_service.register("Carlos_02", "secret123")
+
+    for idx in range(1, 13):
+        match_id = f"match-{idx:02d}"
+        ana_won = idx % 2 == 0
+        winner = ana if ana_won else carlos
+        winner_color = PlayerColor.RED if ana_won else PlayerColor.BLUE
+        ana_status = "WON" if ana_won else ("DISCONNECTED" if idx == 5 else "LOST")
+        match_repo.save_match(
+            MatchRecord(
+                match_id=match_id,
+                started_at_ms=1_000_000 + idx * 1000,
+                ended_at_ms=1_000_500 + idx * 1000,
+                winner_user_id=winner.user_id,
+                winner_name=winner.username,
+                winner_color=winner_color,
+                finish_reason="FOUR_TOKENS_META",
+            ),
+            [
+                MatchParticipantRecord(
+                    match_id=match_id,
+                    user_id=ana.user_id,
+                    display_name=ana.username,
+                    color=PlayerColor.RED,
+                    is_bot=False,
+                    tokens_in_meta=4 if ana_won else (idx % 4),
+                    captures_made=idx % 3,
+                    final_status=ana_status,
+                ),
+                MatchParticipantRecord(
+                    match_id=match_id,
+                    user_id=carlos.user_id,
+                    display_name=carlos.username,
+                    color=PlayerColor.BLUE,
+                    is_bot=False,
+                    tokens_in_meta=2 if ana_won else 4,
+                    captures_made=1,
+                    final_status="LOST" if ana_won else "WON",
+                ),
+            ],
+        )
+
+    payload = stats_service.query_stats(ana.user_id)
+    history = payload["personal_history"]
+
+    assert len(history) == 10
+    assert [entry["match_id"] for entry in history] == [
+        f"match-{idx:02d}" for idx in range(12, 2, -1)
+    ]
+    assert history[0] == {
+        "match_id": "match-12",
+        "ended_at_ms": 1_012_500,
+        "color": "RED",
+        "outcome": "WON",
+        "winner_name": "Ana_01",
+        "tokens_in_meta": 4,
+    }
+    disconn_entry = next(entry for entry in history if entry["match_id"] == "match-05")
+    assert disconn_entry["outcome"] == "DISCONNECTED"
+    assert disconn_entry["winner_name"] == "Carlos_02"
+
+
+def test_stats_service_leaderboard_returns_top_10_sorted_by_wins_and_rate() -> None:
+    """Global leaderboard caps at Top 10 ordered by wins, win rate, and matches played."""
+    from src.repositories.memory_repo import MemoryMatchRepository, MemoryUserRepository
+    from src.services.stats_service import StatsService
+
+    user_repo = MemoryUserRepository()
+    match_repo = MemoryMatchRepository()
+    auth_service = AuthService(user_repo)
+    stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
+
+    records = [
+        ("Player_01", 7, 5),   # 5 wins, 71.43%
+        ("Player_02", 10, 5),  # 5 wins, 50.0%
+        ("Player_03", 6, 6),   # 6 wins, 100.0%
+        ("Player_04", 4, 4),
+        ("Player_05", 5, 3),
+        ("Player_06", 8, 3),
+        ("Player_07", 3, 2),
+        ("Player_08", 4, 2),
+        ("Player_09", 2, 1),
+        ("Player_10", 3, 1),
+        ("Player_11", 5, 1),   # excluded (11th)
+        ("Player_12", 2, 0),   # excluded (12th)
+    ]
+    for username, played, won in records:
+        acc = auth_service.register(username, "secret123")
+        for idx in range(played):
+            user_repo.increment_stats(acc.user_id, won=(idx < won))
+
+    payload = stats_service.query_stats(user_repo.get_by_username("Player_01").user_id)
+    leaderboard = payload["leaderboard"]
+
+    assert len(leaderboard) == 10
+    assert [row["username"] for row in leaderboard] == [
+        "Player_03",
+        "Player_01",
+        "Player_02",
+        "Player_04",
+        "Player_05",
+        "Player_06",
+        "Player_07",
+        "Player_08",
+        "Player_09",
+        "Player_10",
+    ]
+    assert leaderboard[1] == {
+        "username": "Player_01",
+        "matches_won": 5,
+        "matches_played": 7,
+        "win_rate_pct": 71.43,
+    }
+
+
+def test_stats_service_probability_for_self_zero_history_and_missing_user() -> None:
+    """Probability handles 0-match players, case-insensitive lookup, and USER_NOT_FOUND."""
+    from src.repositories.memory_repo import MemoryMatchRepository, MemoryUserRepository
+    from src.services.stats_service import StatsService
+
+    user_repo = MemoryUserRepository()
+    match_repo = MemoryMatchRepository()
+    auth_service = AuthService(user_repo)
+    stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
+
+    ana = auth_service.register("Ana_01", "secret123")
+    carlos = auth_service.register("Carlos_02", "secret123")
+    for idx in range(7):
+        user_repo.increment_stats(carlos.user_id, won=(idx < 5))
+
+    self_stats = stats_service.query_stats(ana.user_id)
+    assert self_stats["target_probability"] == {
+        "username": "Ana_01",
+        "matches_played": 0,
+        "matches_won": 0,
+        "win_probability_pct": 0.0,
+        "has_history": False,
+    }
+
+    target_stats = stats_service.query_stats(ana.user_id, target_username="carlos_02")
+    assert target_stats["personal_history"] == []
+    assert target_stats["target_probability"] == {
+        "username": "Carlos_02",
+        "matches_played": 7,
+        "matches_won": 5,
+        "win_probability_pct": 71.43,
+        "has_history": True,
+    }
+
+    with pytest.raises(DomainError) as missing_err:
+        stats_service.query_stats(ana.user_id, target_username="nobody_99")
+    assert missing_err.value.code is ErrorCode.USER_NOT_FOUND
+
+
+def test_stats_query_dispatcher_enforces_session_guard_and_replies_unicast(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stats.query consumes Session Guard once, persists via SQLite, and replies unicast."""
+    from src.domain.entities import MatchParticipantRecord, MatchRecord
+    from src.network.dispatcher import register_us1_handlers, register_us5_handlers
+    from src.repositories.sqlite_repo import SQLiteMatchRepository, SQLiteUserRepository
+    from src.services.stats_service import StatsService
+
+    db_path = tmp_path / "stats.db"
+    user_repo = SQLiteUserRepository(db_path)
+    match_repo = SQLiteMatchRepository(db_path)
+    auth_service = AuthService(user_repo)
+    room_service = _make_room_service()
+    stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
+
+    registry = ConnectionRegistry()
+    ch_ana = _RecordingChannel()
+    ch_bob = _RecordingChannel()
+    registry.register("sock-ana", ch_ana)
+    registry.register("sock-bob", ch_bob)
+
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    register_us1_handlers(dispatcher, auth_service, room_service)
+    register_us5_handlers(dispatcher, stats_service)
+
+    ana = auth_service.register("Ana_01", "secret123")
+    bob = auth_service.register("Bob_02", "secret123")
+    user_repo.increment_stats(ana.user_id, won=True)
+    user_repo.increment_stats(bob.user_id, won=False)
+    match_repo.save_match(
+        MatchRecord(
+            match_id="m-sql-1",
+            started_at_ms=2_000_000,
+            ended_at_ms=2_050_000,
+            winner_user_id=ana.user_id,
+            winner_name=ana.username,
+            winner_color=PlayerColor.RED,
+            finish_reason="FOUR_TOKENS_META",
+        ),
+        [
+            MatchParticipantRecord(
+                match_id="m-sql-1",
+                user_id=ana.user_id,
+                display_name=ana.username,
+                color=PlayerColor.RED,
+                is_bot=False,
+                tokens_in_meta=4,
+                captures_made=2,
+                final_status="WON",
+            ),
+            MatchParticipantRecord(
+                match_id="m-sql-1",
+                user_id=bob.user_id,
+                display_name=bob.username,
+                color=PlayerColor.GREEN,
+                is_bot=False,
+                tokens_in_meta=1,
+                captures_made=0,
+                final_status="LOST",
+            ),
+        ],
+    )
+
+    session_ana = auth_service.login("Ana_01", "secret123", socket_id="sock-ana")
+    auth_service.login("Bob_02", "secret123", socket_id="sock-bob")
+
+    # Reject missing/invalid session
+    dispatcher.dispatch(
+        "sock-ana",
+        {
+            "event": "stats.query",
+            "request_id": "req-unauth",
+            "session_token": "invalid-token",
+            "payload": {},
+        },
+    )
+    assert ch_ana.sent[-1]["event"] == "server.error"
+    assert ch_ana.sent[-1]["delivery"] == "unicast"
+    assert ch_ana.sent[-1]["request_id"] == "req-unauth"
+    assert ch_ana.sent[-1]["payload"]["code"] == "UNAUTHENTICATED"
+    assert ch_bob.sent == []
+
+    validate_calls = 0
+    original_validate = auth_service.validate_session
+
+    def spy_validate(session_token: str | None, *, socket_id: str | None = None):
+        nonlocal validate_calls
+        validate_calls += 1
+        return original_validate(session_token, socket_id=socket_id)
+
+    monkeypatch.setattr(auth_service, "validate_session", spy_validate)
+
+    dispatcher.dispatch(
+        "sock-ana",
+        {
+            "event": "stats.query",
+            "request_id": "req-stats-1",
+            "session_token": session_ana.session_token,
+            "payload": {"target_username": "Bob_02"},
+        },
+    )
+
+    assert validate_calls == 1
+    assert ch_bob.sent == []
+    resp = ch_ana.sent[-1]
+    assert resp["event"] == "stats.response"
+    assert resp["delivery"] == "unicast"
+    assert resp["request_id"] == "req-stats-1"
+    assert resp["payload"]["personal_history"][0]["match_id"] == "m-sql-1"
+    assert resp["payload"]["personal_history"][0]["outcome"] == "WON"
+    assert resp["payload"]["leaderboard"][0]["username"] == "Ana_01"
+    assert resp["payload"]["target_probability"] == {
+        "username": "Bob_02",
+        "matches_played": 1,
+        "matches_won": 0,
+        "win_probability_pct": 0.0,
+        "has_history": True,
+    }
+
+    dispatcher.dispatch(
+        "sock-ana",
+        {
+            "event": "stats.query",
+            "request_id": "req-stats-404",
+            "session_token": session_ana.session_token,
+            "payload": {"target_username": "unknown_user"},
+        },
+    )
+    err = ch_ana.sent[-1]
+    assert err["event"] == "server.error"
+    assert err["delivery"] == "unicast"
+    assert err["request_id"] == "req-stats-404"
+    assert err["payload"]["code"] == "USER_NOT_FOUND"
+    assert err["payload"]["related_event"] == "stats.query"
+    assert ch_bob.sent == []
+
+
+def test_create_server_wires_us5_stats_handler(tmp_path) -> None:
+    """Composition root create_server() registers stats.query under Session Guard."""
+    from src.config import ServerConfig
+    from src.server import create_server
+
+    server = create_server(
+        ServerConfig(host="127.0.0.1", port=0, db_path=tmp_path / "us5.db")
+    )
+    try:
+        assert server.dispatcher.get_handler("stats.query") is not None
+    finally:
+        server.shutdown()
