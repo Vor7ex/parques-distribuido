@@ -38,6 +38,11 @@ _PUBLIC_EVENTS = frozenset({"auth.register", "auth.login"})
 
 EventHandler = Callable[[str, dict[str, Any], "EventDispatcher"], None]
 DisconnectHandler = Callable[[str], None]
+LogoutHook = Callable[[str, str], None]
+
+
+class OutgoingEnvelopeError(RuntimeError):
+    """Raised when a server-generated envelope violates the outgoing JSON schema."""
 
 
 def _load_envelope_validators(
@@ -85,6 +90,7 @@ class EventDispatcher:
         self._local = threading.local()
         self._handlers: dict[str, tuple[EventHandler, bool]] = {}
         self._disconnect_handlers: list[DisconnectHandler] = []
+        self._logout_hooks: list[LogoutHook] = []
         self._validate_outgoing = validate_outgoing
         (
             self._incoming_validator,
@@ -124,6 +130,18 @@ class EventDispatcher:
         with self._lock:
             self._disconnect_handlers.append(handler)
 
+    def register_logout_hook(self, hook: LogoutHook) -> None:
+        """Register a listener invoked after auth.logout completes (order-independent)."""
+        with self._lock:
+            self._logout_hooks.append(hook)
+
+    def notify_logout_hooks(self, user_id: str, socket_id: str) -> None:
+        """Notify registered post-logout hooks safely."""
+        with self._lock:
+            hooks = list(self._logout_hooks)
+        for hook in hooks:
+            hook(user_id, socket_id)
+
     def handle_disconnect(self, socket_id: str) -> None:
         """Notify registered disconnect listeners safely."""
         with self._lock:
@@ -159,7 +177,17 @@ class EventDispatcher:
         if room_id is not None:
             envelope["room_id"] = room_id
         if self._validate_outgoing:
-            self._outgoing_validator.validate(envelope)
+            try:
+                self._outgoing_validator.validate(envelope)
+            except jsonschema.ValidationError as exc:
+                _LOGGER.exception(
+                    "Outgoing envelope failed schema validation for event=%r delivery=%r",
+                    event,
+                    delivery,
+                )
+                raise OutgoingEnvelopeError(
+                    f"Outgoing envelope failed schema validation for event '{event}'."
+                ) from exc
         return envelope
 
     def send_unicast(
@@ -286,6 +314,14 @@ class EventDispatcher:
                 related_event=event_name,
                 request_id=request_id,
             )
+        except OutgoingEnvelopeError:
+            self.send_error(
+                socket_id,
+                ErrorCode.INVALID_PAYLOAD,
+                "Internal server error while processing request.",
+                related_event=event_name,
+                request_id=request_id,
+            )
         except Exception:
             _LOGGER.exception(
                 "Unhandled error while dispatching event=%r request_id=%r",
@@ -374,6 +410,7 @@ def register_us1_handlers(
         )
         if removed:
             _broadcast_room_state(disp, request_id=request_id)
+        disp.notify_logout_hooks(session.user_id, socket_id)
 
     def handle_room_join(
         _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
@@ -397,13 +434,17 @@ def register_us1_handlers(
         _broadcast_room_state(disp, request_id=envelope.get("request_id"))
 
     def handle_waiting_disconnect(socket_id: str) -> None:
+        removed = False
         with room_service.lock:
             if room_service.room.status is not RoomStatus.WAITING:
                 return
-        session = auth_service.revoke_by_socket(socket_id)
-        if session is not None and room_service.remove_if_present_waiting(
-            session.user_id
-        ):
+            session = auth_service.revoke_by_socket(socket_id)
+            if (
+                session is not None
+                and auth_service.get_session_by_user_id(session.user_id) is None
+            ):
+                removed = room_service.remove_if_present_waiting(session.user_id)
+        if removed:
             _broadcast_room_state(dispatcher)
 
     dispatcher.register_handler("auth.register", handle_register, requires_auth=False)
@@ -489,17 +530,11 @@ def register_us2_handlers(
             request_id=envelope.get("request_id"),
         )
 
-    prior_logout = dispatcher.get_handler("auth.logout")
-    if prior_logout is not None:
-
-        def handle_logout_with_match(
-            socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
-        ) -> None:
-            session = _require_current_session(disp)
-            prior_logout(socket_id, envelope, disp)
-            match_service.handle_user_disconnect(session.user_id, socket_id=socket_id)
-
-        dispatcher.register_handler("auth.logout", handle_logout_with_match)
+    dispatcher.register_logout_hook(
+        lambda user_id, socket_id: match_service.handle_user_disconnect(
+            user_id, socket_id=socket_id
+        )
+    )
 
     dispatcher.register_handler("room.start_match", handle_start_match)
     dispatcher.register_handler("time.sync_client_time", handle_sync_client_time)

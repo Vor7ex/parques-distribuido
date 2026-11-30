@@ -53,6 +53,7 @@ class MatchService:
         turn_timer: TurnTimer | None = None,
         turn_timeout_seconds: float = 60.0,
         berkeley_timeout_ms: int = 1_500,
+        berkeley_max_skew_ms: int = 5_000,
     ) -> None:
         self._user_repo = user_repo
         self._match_repo = match_repo
@@ -73,7 +74,10 @@ class MatchService:
         self._berkeley = (
             berkeley_coordinator
             if berkeley_coordinator is not None
-            else BerkeleyCoordinator(timeout_ms=berkeley_timeout_ms)
+            else BerkeleyCoordinator(
+                timeout_ms=berkeley_timeout_ms,
+                max_skew_ms=berkeley_max_skew_ms,
+            )
         )
         self._semaphore = turn_semaphore if turn_semaphore is not None else TurnSemaphore()
         self._turn_timer = (

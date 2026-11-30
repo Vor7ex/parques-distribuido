@@ -540,3 +540,51 @@ def test_dispatcher_emits_schema_valid_server_error_on_invalid_payload() -> None
     assert envelope["delivery"] == "unicast"
     assert envelope["request_id"] == "req-bad"
     assert envelope["payload"]["code"] == "INVALID_PAYLOAD"
+
+
+def test_dispatcher_logs_outgoing_envelope_error_separately_from_client_payload_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Broken server outgoing envelopes log as server exceptions rather than client payload errors."""
+    import logging
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeRegistry(ConnectionRegistry):
+        def unicast(self, socket_id: str, payload: dict[str, Any]) -> bool:
+            sent.append((socket_id, payload))
+            return True
+
+    dispatcher = EventDispatcher(_FakeRegistry())
+
+    def buggy_handler(
+        _socket_id: str, _envelope: dict[str, Any], disp: EventDispatcher
+    ) -> None:
+        disp.send_broadcast(
+            event="room.state_updated",
+            payload={"unexpected_broken_field": True},
+        )
+
+    dispatcher.register_handler("auth.login", buggy_handler, requires_auth=False)
+
+    caplog.set_level(logging.ERROR)
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "auth.login",
+            "request_id": "req-out-err",
+            "payload": {"username": "ana_01", "password": "secret123"},
+        },
+    )
+
+    assert len(sent) == 1
+    _sid, err = sent[0]
+    OUTGOING_VALIDATOR.validate(err)
+    assert err["event"] == "server.error"
+    assert err["request_id"] == "req-out-err"
+    assert "Internal server error" in err["payload"]["message"]
+    assert any(
+        "outgoing envelope" in rec.message.lower()
+        for rec in caplog.records
+        if rec.levelno >= logging.ERROR
+    )

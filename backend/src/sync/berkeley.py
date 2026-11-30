@@ -6,11 +6,22 @@ import threading
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from statistics import median
 
 from src.domain.clock import now_ms as clock_now_ms
 from src.domain.entities import ClientSession, GameRoom
 from src.domain.enums import ErrorCode
 from src.domain.exceptions import DomainError
+
+
+def _require_non_negative_ms(value: int, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise DomainError(
+            ErrorCode.INVALID_PAYLOAD,
+            f"{field_name} must be a non-negative integer timestamp.",
+            related_event="time.sync_client_time",
+        )
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,15 +54,29 @@ class BerkeleyResult:
     synced_epoch_ms: int
     client_offsets_ms: dict[str, int]
     rtts_ms: dict[str, int]
+    discarded_sockets: frozenset[str] = field(default_factory=frozenset)
 
 
 class BerkeleyCoordinator:
     """Master-side Berkeley clock synchronization coordinator."""
 
-    def __init__(self, timeout_ms: int = 1_500) -> None:
+    def __init__(
+        self,
+        timeout_ms: int = 1_500,
+        *,
+        max_skew_ms: int = 5_000,
+        max_rtt_ms: int | None = None,
+    ) -> None:
         if timeout_ms <= 0:
             raise ValueError("timeout_ms must be positive")
+        if max_skew_ms <= 0:
+            raise ValueError("max_skew_ms must be positive")
+        resolved_max_rtt = timeout_ms if max_rtt_ms is None else max_rtt_ms
+        if resolved_max_rtt <= 0:
+            raise ValueError("max_rtt_ms must be positive")
         self._timeout_ms = timeout_ms
+        self._max_skew_ms = max_skew_ms
+        self._max_rtt_ms = resolved_max_rtt
         self._lock = threading.RLock()
         self._rounds: dict[str, BerkeleyRound] = {}
 
@@ -59,6 +84,11 @@ class BerkeleyCoordinator:
     def timeout_ms(self) -> int:
         """Maximum wait window in milliseconds for client time responses."""
         return self._timeout_ms
+
+    @property
+    def max_skew_ms(self) -> int:
+        """Maximum accepted clock deviation in milliseconds before outlier rejection."""
+        return self._max_skew_ms
 
     def start_round(
         self,
@@ -69,7 +99,11 @@ class BerkeleyCoordinator:
     ) -> BerkeleyRound:
         """Register a new Berkeley sync round for the given connected client sockets."""
         resolved_sync_id = sync_id or uuid.uuid4().hex
-        t0 = server_t0_ms if server_t0_ms is not None else clock_now_ms()
+        t0 = (
+            _require_non_negative_ms(server_t0_ms, "server_t0_ms")
+            if server_t0_ms is not None
+            else clock_now_ms()
+        )
         round_state = BerkeleyRound(
             sync_id=resolved_sync_id,
             server_t0_ms=t0,
@@ -88,7 +122,14 @@ class BerkeleyCoordinator:
         server_t1_ms: int | None = None,
     ) -> bool:
         """Record a client's time.sync_client_time reading; returns True when all expected sockets replied."""
-        t1 = server_t1_ms if server_t1_ms is not None else clock_now_ms()
+        validated_client_time = _require_non_negative_ms(
+            client_time_ms, "client_time_ms"
+        )
+        t1 = (
+            _require_non_negative_ms(server_t1_ms, "server_t1_ms")
+            if server_t1_ms is not None
+            else clock_now_ms()
+        )
         with self._lock:
             round_state = self._rounds.get(sync_id)
             if round_state is None or round_state.finalized:
@@ -107,7 +148,7 @@ class BerkeleyCoordinator:
                 return len(round_state.samples) == len(round_state.expected_sockets)
 
             rtt_ms = max(0, t1 - round_state.server_t0_ms)
-            estimated_client_time = client_time_ms + (rtt_ms // 2)
+            estimated_client_time = validated_client_time + (rtt_ms // 2)
             diff_vs_server = estimated_client_time - t1
             round_state.samples[socket_id] = BerkeleySample(
                 socket_id=socket_id,
@@ -152,7 +193,11 @@ class BerkeleyCoordinator:
         server_now_ms: int | None = None,
     ) -> BerkeleyResult:
         """Compute fault-tolerant average clock offsets and close the Berkeley round."""
-        now_ms = server_now_ms if server_now_ms is not None else clock_now_ms()
+        now_ms = (
+            _require_non_negative_ms(server_now_ms, "server_now_ms")
+            if server_now_ms is not None
+            else clock_now_ms()
+        )
         with self._lock:
             round_state = self._rounds.pop(sync_id, None)
             if round_state is None:
@@ -173,8 +218,28 @@ class BerkeleyCoordinator:
                 rtts_ms={},
             )
 
-        diffs = [0, *(sample.diff_vs_server_ms for sample in samples.values())]
-        server_offset_ms = int(sum(diffs) / len(diffs))
+        rtt_valid = [
+            (socket_id, sample)
+            for socket_id, sample in samples.items()
+            if sample.rtt_ms <= self._max_rtt_ms
+        ]
+        if rtt_valid:
+            median_diff = median(
+                [0, *(sample.diff_vs_server_ms for _, sample in rtt_valid)]
+            )
+            accepted = [
+                (socket_id, sample)
+                for socket_id, sample in rtt_valid
+                if abs(sample.diff_vs_server_ms) <= self._max_skew_ms
+                and abs(sample.diff_vs_server_ms - median_diff) <= self._max_skew_ms
+            ]
+        else:
+            accepted = []
+
+        accepted_ids = {socket_id for socket_id, _ in accepted}
+        discarded_sockets = frozenset(samples.keys() - accepted_ids)
+        diffs = [0, *(sample.diff_vs_server_ms for _, sample in accepted)]
+        server_offset_ms = round(sum(diffs) / len(diffs))
         synced_epoch_ms = max(0, now_ms + server_offset_ms)
 
         client_offsets_ms = {
@@ -190,6 +255,7 @@ class BerkeleyCoordinator:
             synced_epoch_ms=synced_epoch_ms,
             client_offsets_ms=client_offsets_ms,
             rtts_ms=rtts_ms,
+            discarded_sockets=discarded_sockets,
         )
 
     def apply_result(

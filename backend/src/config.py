@@ -16,6 +16,7 @@ class ServerConfig:
     db_path: Path = Path("parques.db")
     turn_timeout_seconds: int = 60
     berkeley_timeout_ms: int = 1_500
+    berkeley_max_skew_ms: int = 5_000
     min_players: int = 2
     max_players: int = 4
 
@@ -28,6 +29,8 @@ class ServerConfig:
             raise ValueError("turn_timeout_seconds must be positive")
         if self.berkeley_timeout_ms <= 0:
             raise ValueError("berkeley_timeout_ms must be positive")
+        if self.berkeley_max_skew_ms <= 0:
+            raise ValueError("berkeley_max_skew_ms must be positive")
 
     @property
     def turn_timeout_ms(self) -> int:
@@ -43,6 +46,7 @@ class ServerConfig:
         db_raw = os.environ.get("PARQUES_DB_PATH")
         timeout_raw = os.environ.get("PARQUES_TURN_TIMEOUT_SECONDS")
         berkeley_raw = os.environ.get("PARQUES_BERKELEY_TIMEOUT_MS")
+        berkeley_skew_raw = os.environ.get("PARQUES_BERKELEY_MAX_SKEW_MS")
 
         return cls(
             host=host,
@@ -57,5 +61,10 @@ class ServerConfig:
                 int(berkeley_raw)
                 if berkeley_raw is not None
                 else defaults.berkeley_timeout_ms
+            ),
+            berkeley_max_skew_ms=(
+                int(berkeley_skew_raw)
+                if berkeley_skew_raw is not None
+                else defaults.berkeley_max_skew_ms
             ),
         )

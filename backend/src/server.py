@@ -183,6 +183,7 @@ def create_server(
         dispatcher=dispatcher,
         turn_timeout_seconds=config.turn_timeout_seconds,
         berkeley_timeout_ms=config.berkeley_timeout_ms,
+        berkeley_max_skew_ms=config.berkeley_max_skew_ms,
     )
     stats_service = StatsService(user_repo=user_repo, match_repo=match_repo)
     register_us1_handlers(dispatcher, auth_service, room_service)

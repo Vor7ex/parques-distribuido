@@ -349,3 +349,83 @@ def test_sqlite_get_by_username_uses_index_without_full_table_scan(
     plan_text = " ".join(str(row[3]) for row in plan_rows)
     assert "SEARCH player_accounts USING" in plan_text
     assert "SCAN player_accounts" not in plan_text
+
+
+def test_save_match_validates_participant_match_id_and_unique_colors(
+    repos: tuple[UserRepository, MatchRepository],
+) -> None:
+    """Both Memory and SQLite MatchRepository reject mismatched match_id and duplicate colors."""
+    user_repo, match_repo = repos
+    user_repo.create_user(_make_account("u-1", "ana"))
+    user_repo.create_user(_make_account("u-2", "luis"))
+
+    match = MatchRecord(
+        match_id="m-val-1",
+        started_at_ms=100,
+        ended_at_ms=200,
+        winner_user_id="u-1",
+        winner_name="ana",
+        winner_color=PlayerColor.RED,
+        finish_reason="FOUR_TOKENS_META",
+    )
+
+    # Mismatched participant match_id
+    with pytest.raises(DomainError) as bad_id:
+        match_repo.save_match(
+            match,
+            [
+                MatchParticipantRecord(
+                    match_id="other-match",
+                    user_id="u-1",
+                    display_name="ana",
+                    color=PlayerColor.RED,
+                    is_bot=False,
+                    tokens_in_meta=4,
+                    captures_made=0,
+                    final_status="WON",
+                )
+            ],
+        )
+    assert bad_id.value.code is ErrorCode.INVALID_PAYLOAD
+
+    # Duplicate color within same match
+    with pytest.raises(DomainError) as dup_color:
+        match_repo.save_match(
+            match,
+            [
+                MatchParticipantRecord(
+                    match_id="m-val-1",
+                    user_id="u-1",
+                    display_name="ana",
+                    color=PlayerColor.RED,
+                    is_bot=False,
+                    tokens_in_meta=4,
+                    captures_made=0,
+                    final_status="WON",
+                ),
+                MatchParticipantRecord(
+                    match_id="m-val-1",
+                    user_id="u-2",
+                    display_name="luis",
+                    color=PlayerColor.RED,
+                    is_bot=False,
+                    tokens_in_meta=1,
+                    captures_made=0,
+                    final_status="LOST",
+                ),
+            ],
+        )
+    assert dup_color.value.code is ErrorCode.INVALID_PAYLOAD
+
+
+def test_sqlite_repositories_share_lock_and_use_wal_mode(tmp_path: Path) -> None:
+    """SQLiteUserRepository and SQLiteMatchRepository on the same db_path share an RLock and use WAL."""
+    db_path = tmp_path / "shared_lock.db"
+    user_repo = SQLiteUserRepository(db_path)
+    match_repo = SQLiteMatchRepository(db_path)
+
+    assert user_repo._lock is match_repo._lock
+
+    with sqlite3.connect(db_path) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert str(mode).lower() == "wal"

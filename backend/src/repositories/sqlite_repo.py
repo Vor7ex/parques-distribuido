@@ -16,9 +16,27 @@ from src.domain.entities import (
 )
 from src.domain.enums import ErrorCode, PlayerColor
 from src.domain.exceptions import DomainError
-from src.repositories.base import MatchRepository, UserRepository
+from src.repositories.base import (
+    MatchRepository,
+    UserRepository,
+    validate_match_participants,
+)
 
 _LOGGER = logging.getLogger(__name__)
+_DB_LOCKS_GUARD = RLock()
+_DB_LOCKS: dict[Path, RLock] = {}
+
+
+def _get_db_lock(db_path: Path) -> RLock:
+    if str(db_path) == ":memory:":
+        return RLock()
+    resolved = db_path.resolve()
+    with _DB_LOCKS_GUARD:
+        lock = _DB_LOCKS.get(resolved)
+        if lock is None:
+            lock = RLock()
+            _DB_LOCKS[resolved] = lock
+        return lock
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS player_accounts (
@@ -66,19 +84,22 @@ class _SQLiteBase:
 
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = Path(db_path)
-        self._lock = RLock()
+        self._lock = _get_db_lock(self._db_path)
         self._initialize_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
 
     @contextlib.contextmanager
     def _open_connection(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
             try:
-                self._db_path.parent.mkdir(parents=True, exist_ok=True)
-                with contextlib.closing(
-                    sqlite3.connect(self._db_path, check_same_thread=False)
-                ) as conn:
-                    conn.row_factory = sqlite3.Row
-                    conn.execute("PRAGMA foreign_keys = ON")
+                with contextlib.closing(self._connect()) as conn:
                     with conn:
                         yield conn
             except DomainError:
@@ -97,8 +118,18 @@ class _SQLiteBase:
                 ) from exc
 
     def _initialize_schema(self) -> None:
-        with self._open_connection() as conn:
-            conn.executescript(_SCHEMA_SQL)
+        with self._lock:
+            try:
+                with contextlib.closing(self._connect()) as conn:
+                    if str(self._db_path) != ":memory:":
+                        conn.execute("PRAGMA journal_mode = WAL")
+                    conn.executescript(_SCHEMA_SQL)
+            except (sqlite3.Error, OSError) as exc:
+                _LOGGER.exception("Database schema initialization failed")
+                raise DomainError(
+                    ErrorCode.INVALID_PAYLOAD,
+                    "Persistence initialization failed.",
+                ) from exc
 
 
 def _row_to_account(row: sqlite3.Row) -> PlayerAccount:
@@ -256,6 +287,7 @@ class SQLiteMatchRepository(_SQLiteBase, MatchRepository):
     def save_match(
         self, match: MatchRecord, participants: list[MatchParticipantRecord]
     ) -> None:
+        validate_match_participants(match, participants)
         with self._open_connection() as conn:
             conn.execute(
                 """

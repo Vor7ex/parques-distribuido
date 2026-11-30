@@ -12,7 +12,11 @@ from src.domain.entities import (
 )
 from src.domain.enums import ErrorCode
 from src.domain.exceptions import DomainError
-from src.repositories.base import MatchRepository, UserRepository
+from src.repositories.base import (
+    MatchRepository,
+    UserRepository,
+    validate_match_participants,
+)
 
 
 def _leaderboard_sort_key(account: PlayerAccount) -> tuple[int, float, int, int, str]:
@@ -99,6 +103,7 @@ class MemoryMatchRepository(MatchRepository):
     def save_match(
         self, match: MatchRecord, participants: list[MatchParticipantRecord]
     ) -> None:
+        validate_match_participants(match, participants)
         with self._lock:
             if match.match_id in self._matches:
                 raise DomainError(

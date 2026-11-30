@@ -145,3 +145,68 @@ def test_berkeley_cancel_round_and_clear_discard_pending_rounds() -> None:
     coord.clear()
     with pytest.raises(DomainError):
         coord.finalize(r2.sync_id, server_now_ms=10_030)
+
+
+def test_berkeley_filters_skew_and_rtt_outliers_without_corrupting_server_offset() -> None:
+    """Outliers by skew or RTT are excluded from server_offset_ms while still receiving aligned offsets."""
+    coord = BerkeleyCoordinator(timeout_ms=1_500, max_skew_ms=5_000)
+    round_state = coord.start_round(["s1", "s2", "s3"], server_t0_ms=20_000_000)
+
+    # s1: healthy (+100ms, rtt=20ms) -> diff = +110? No: est=20_000_110+10=20_000_120 vs 20_000_020 -> +100
+    coord.record_sample(
+        round_state.sync_id,
+        socket_id="s1",
+        client_time_ms=20_000_110,
+        server_t1_ms=20_000_020,
+    )
+    # s2: extreme clock skew outlier (client clock at 0ms)
+    coord.record_sample(
+        round_state.sync_id,
+        socket_id="s2",
+        client_time_ms=0,
+        server_t1_ms=20_000_020,
+    )
+    # s3: RTT outlier (> timeout_ms=1_500)
+    coord.record_sample(
+        round_state.sync_id,
+        socket_id="s3",
+        client_time_ms=20_002_000,
+        server_t1_ms=20_002_000,
+    )
+
+    result = coord.finalize(round_state.sync_id, server_now_ms=20_000_020)
+
+    assert result.discarded_sockets == frozenset({"s2", "s3"})
+    # Only server (0) and s1 (+100) participate in average -> +50ms
+    assert result.server_offset_ms == 50
+    assert result.synced_epoch_ms == 20_000_070
+    assert result.client_offsets_ms["s1"] == -50
+    # Excluded samples still receive adjustments aligning their clocks to synced_epoch_ms
+    assert result.client_offsets_ms["s2"] == 20_000_060
+    assert result.client_offsets_ms["s3"] == -950
+
+
+def test_berkeley_rejects_invalid_timestamps_bool_or_negative() -> None:
+    """record_sample rejects bool or negative timestamps with DomainError(INVALID_PAYLOAD)."""
+    coord = BerkeleyCoordinator(timeout_ms=1_500)
+    round_state = coord.start_round(["s1"], server_t0_ms=10_000)
+
+    for bad_client in (-1, True):
+        with pytest.raises(DomainError) as exc_info:
+            coord.record_sample(
+                round_state.sync_id,
+                socket_id="s1",
+                client_time_ms=bad_client,  # type: ignore[arg-type]
+                server_t1_ms=10_020,
+            )
+        assert exc_info.value.code is ErrorCode.INVALID_PAYLOAD
+        assert exc_info.value.related_event == "time.sync_client_time"
+
+    with pytest.raises(DomainError) as exc_t1:
+        coord.record_sample(
+            round_state.sync_id,
+            socket_id="s1",
+            client_time_ms=10_000,
+            server_t1_ms=-5,
+        )
+    assert exc_t1.value.code is ErrorCode.INVALID_PAYLOAD

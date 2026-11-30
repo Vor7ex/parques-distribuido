@@ -58,3 +58,17 @@ def test_server_config_immutability_and_path_portability(tmp_path: Path) -> None
 
     with pytest.raises(FrozenInstanceError):
         rel_cfg.port = 9999  # type: ignore[misc]
+
+
+def test_server_config_berkeley_max_skew_default_env_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ServerConfig validates berkeley_max_skew_ms and loads PARQUES_BERKELEY_MAX_SKEW_MS."""
+    assert ServerConfig().berkeley_max_skew_ms == 5_000
+
+    monkeypatch.setenv("PARQUES_BERKELEY_MAX_SKEW_MS", "8000")
+    cfg = ServerConfig.from_env()
+    assert cfg.berkeley_max_skew_ms == 8_000
+
+    with pytest.raises(ValueError):
+        ServerConfig(berkeley_max_skew_ms=0)

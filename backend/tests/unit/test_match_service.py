@@ -1204,3 +1204,127 @@ def test_on_bot_step_passes_turn_safely_when_execute_turn_returns_false(
         assert turn_msg["payload"]["reason"] == "NO_LEGAL_MOVES"
     finally:
         match_service.shutdown()
+
+
+def test_waiting_disconnect_toctou_holds_room_lock_across_session_revocation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """handle_waiting_disconnect keeps room_service.lock held while revoking the socket session."""
+    import threading
+
+    (
+        dispatcher,
+        auth_service,
+        room_service,
+        match_service,
+        _urepo,
+        _match_repo,
+        ch1,
+        ch2,
+        _ch3,
+    ) = _setup_stack([])
+
+    try:
+        _register_and_login(dispatcher, ch1, "sock-1", "Ana_Toctou1")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Toctou2")
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "room.join",
+                "request_id": "j-toctou",
+                "session_token": tok2,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+
+        other_thread_acquired: list[bool] = []
+        original_revoke = auth_service.revoke_by_socket
+
+        def spy_revoke(socket_id: str):
+            def _probe() -> None:
+                acquired = room_service.lock.acquire(blocking=False)
+                other_thread_acquired.append(acquired)
+                if acquired:
+                    room_service.lock.release()
+
+            t = threading.Thread(target=_probe)
+            t.start()
+            t.join(timeout=1.0)
+            return original_revoke(socket_id)
+
+        monkeypatch.setattr(auth_service, "revoke_by_socket", spy_revoke)
+        dispatcher.handle_disconnect("sock-2")
+
+        assert other_thread_acquired == [False, False]
+    finally:
+        match_service.shutdown()
+
+
+def test_register_us2_before_us1_preserves_logout_hook_for_active_match() -> None:
+    """Registering US2 handlers before US1 still propagates auth.logout into MatchService."""
+    validator = _load_outgoing_validator()
+    registry = ConnectionRegistry()
+    ch1 = _RecordingChannel(validator)
+    ch2 = _RecordingChannel(validator)
+    registry.register("sock-1", ch1)
+    registry.register("sock-2", ch2)
+
+    user_repo = MemoryUserRepository()
+    match_repo = MemoryMatchRepository()
+    auth_service = AuthService(user_repo)
+    room_service = RoomService()
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    match_service = MatchService(
+        user_repo=user_repo,
+        match_repo=match_repo,
+        auth_service=auth_service,
+        room_service=room_service,
+        dispatcher=dispatcher,
+        rules_engine=RulesEngine(rng=_ScriptedRng([5, 4, 2, 1])),
+    )
+    # Intentionally reversed order: US2 before US1
+    register_us2_handlers(dispatcher, match_service)
+    register_us1_handlers(dispatcher, auth_service, room_service)
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Order1")
+        u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Order2")
+        for sock, tok, color in (("sock-1", tok1, "RED"), ("sock-2", tok2, "YELLOW")):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"j-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"c-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+        _start_and_complete_berkeley_and_initial_roll(dispatcher, ch1, ch2, tok1, tok2)
+
+        dispatcher.dispatch(
+            "sock-2",
+            {
+                "event": "auth.logout",
+                "request_id": "logout-order",
+                "session_token": tok2,
+                "payload": {},
+            },
+        )
+        assert any(m["event"] == "match.player_disconnected" for m in ch1.sent)
+        fin = next(m for m in ch1.sent if m["event"] == "match.finished")
+        assert fin["payload"]["winner_participant_id"] == u1
+        assert fin["payload"]["finish_reason"] == "DEFAULT_DISCONNECT"
+    finally:
+        match_service.shutdown()
