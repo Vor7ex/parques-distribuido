@@ -1,0 +1,444 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { BoardSvg, type BoardSvgProps } from '../src/components/BoardSvg';
+import {
+  BOARD_LAYOUT,
+  BOARD_VIEWBOX_SIZE,
+  getTokenPosition,
+} from '../src/contracts/boardLayout';
+import type {
+  NodeId,
+  PlayerColor,
+  TokenId,
+  TokenSnapshot,
+} from '../src/contracts/events';
+
+function makeToken(
+  participantId: string,
+  color: PlayerColor,
+  tokenId: TokenId,
+  nodeId: NodeId,
+  stepsFromSalida: number,
+): TokenSnapshot {
+  return {
+    participant_id: participantId,
+    token_id: tokenId,
+    color,
+    node_id: nodeId,
+    steps_from_salida: stepsFromSalida,
+  };
+}
+
+function makeFullJailTokens(): TokenSnapshot[] {
+  const players: Array<{ id: string; color: PlayerColor }> = [
+    { id: 'p-red', color: 'RED' },
+    { id: 'p-yellow', color: 'YELLOW' },
+    { id: 'p-blue', color: 'BLUE' },
+    { id: 'p-green', color: 'GREEN' },
+  ];
+  return players.flatMap(({ id, color }) =>
+    ([0, 1, 2, 3] as const).map((tokenId) =>
+      makeToken(id, color, tokenId, `JAIL_${color}` as NodeId, -1),
+    ),
+  );
+}
+
+function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
+  const onMoveTokens = overrides.onMoveTokens ?? vi.fn();
+  const onJailSingleMove = overrides.onJailSingleMove ?? vi.fn();
+  const onCrownToken = overrides.onCrownToken ?? vi.fn();
+
+  const result = render(
+    <BoardSvg
+      tokens={overrides.tokens ?? []}
+      localParticipantId={
+        overrides.localParticipantId !== undefined
+          ? overrides.localParticipantId
+          : 'p-red'
+      }
+      activeParticipantId={
+        overrides.activeParticipantId !== undefined
+          ? overrides.activeParticipantId
+          : 'p-red'
+      }
+      activeColor={
+        overrides.activeColor !== undefined ? overrides.activeColor : 'RED'
+      }
+      turnPhase={
+        overrides.turnPhase !== undefined ? overrides.turnPhase : 'WAIT_ACTION'
+      }
+      pendingDice={
+        overrides.pendingDice !== undefined ? overrides.pendingDice : [3, 5]
+      }
+      recommendedMoves={overrides.recommendedMoves}
+      jailSingleMoveDie={overrides.jailSingleMoveDie}
+      onMoveTokens={onMoveTokens}
+      onJailSingleMove={onJailSingleMove}
+      onCrownToken={onCrownToken}
+    />,
+  );
+
+  const svg = result.container.querySelector('svg');
+  if (svg) {
+    svg.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: BOARD_VIEWBOX_SIZE,
+      bottom: BOARD_VIEWBOX_SIZE,
+      width: BOARD_VIEWBOX_SIZE,
+      height: BOARD_VIEWBOX_SIZE,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  }
+
+  return {
+    ...result,
+    svg,
+    onMoveTokens,
+    onJailSingleMove,
+    onCrownToken,
+  };
+}
+
+function parseSvgTranslate(transform: string | null): { x: number; y: number } {
+  if (!transform) {
+    return { x: Number.NaN, y: Number.NaN };
+  }
+  const match = /translate\(\s*([-\d.]+)[,\s]+([-\d.]+)\s*\)/.exec(transform);
+  if (!match) {
+    return { x: Number.NaN, y: Number.NaN };
+  }
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+describe('components/BoardSvg (T035)', () => {
+  it('renders the 800x800 SVG board with all 101 nodes properly categorized', () => {
+    const { container, svg } = renderBoard({ tokens: makeFullJailTokens() });
+
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 800 800');
+    expect(container.querySelectorAll('[data-node-id]')).toHaveLength(101);
+    expect(container.querySelectorAll('[data-node-kind="JAIL"]')).toHaveLength(4);
+    expect(container.querySelectorAll('[data-node-kind="SALIDA"]')).toHaveLength(4);
+    expect(container.querySelectorAll('[data-node-kind="SEGURO"]')).toHaveLength(8);
+    expect(container.querySelectorAll('[data-node-kind="HOME_LANE"]')).toHaveLength(28);
+    expect(container.querySelectorAll('[data-node-kind="META"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-node-kind="ORDINARY"]')).toHaveLength(56);
+    expect(container.querySelectorAll('[data-token-key]')).toHaveLength(16);
+  });
+
+  it('positions stacked tokens via getTokenPosition without overlapping on shared cells', () => {
+    const tokens: TokenSnapshot[] = [
+      makeToken('p-red', 'RED', 0, 'TRACK_07', 7),
+      makeToken('p-blue', 'BLUE', 1, 'TRACK_07', 41),
+      makeToken('p-red', 'RED', 1, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 2, 'JAIL_RED', -1),
+      makeToken('p-yellow', 'YELLOW', 0, 'META', 71),
+      makeToken('p-green', 'GREEN', 3, 'META', 71),
+    ];
+    const { container } = renderBoard({ tokens });
+
+    const redOnSafe = parseSvgTranslate(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('transform') ?? null,
+    );
+    const blueOnSafe = parseSvgTranslate(
+      container.querySelector('[data-token-key="p-blue-1"]')?.getAttribute('transform') ?? null,
+    );
+    expect(redOnSafe).toEqual(getTokenPosition('TRACK_07', 0, 2, 0));
+    expect(blueOnSafe).toEqual(getTokenPosition('TRACK_07', 1, 2, 1));
+    expect(Math.hypot(redOnSafe.x - blueOnSafe.x, redOnSafe.y - blueOnSafe.y)).toBeGreaterThan(10);
+
+    const yellowInMeta = parseSvgTranslate(
+      container.querySelector('[data-token-key="p-yellow-0"]')?.getAttribute('transform') ?? null,
+    );
+    const greenInMeta = parseSvgTranslate(
+      container.querySelector('[data-token-key="p-green-3"]')?.getAttribute('transform') ?? null,
+    );
+    expect(yellowInMeta).toEqual(getTokenPosition('META', 0, 2, 0));
+    expect(greenInMeta).toEqual(getTokenPosition('META', 1, 2, 3));
+    expect(Math.hypot(yellowInMeta.x - greenInMeta.x, yellowInMeta.y - greenInMeta.y)).toBeGreaterThan(15);
+  });
+
+  it('prevents selection and moves outside local player turn or in non-action phases', () => {
+    const tokens = [makeToken('p-red', 'RED', 0, 'TRACK_00', 0)];
+
+    const notMyTurn = renderBoard({
+      tokens,
+      localParticipantId: 'p-red',
+      activeParticipantId: 'p-blue',
+      activeColor: 'BLUE',
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [3, 5],
+    });
+    const opponentTurnToken = notMyTurn.container.querySelector('[data-token-key="p-red-0"]')!;
+    fireEvent.click(opponentTurnToken);
+    expect(notMyTurn.container.querySelectorAll('[data-valid-target="true"]')).toHaveLength(0);
+    expect(notMyTurn.onMoveTokens).not.toHaveBeenCalled();
+
+    for (const phase of ['WAIT_ROLL', 'WAIT_INITIAL_ROLL', null] as const) {
+      const inactivePhase = renderBoard({
+        tokens,
+        turnPhase: phase,
+        pendingDice: null,
+      });
+      fireEvent.click(inactivePhase.container.querySelector('[data-token-key="p-red-0"]')!);
+      expect(inactivePhase.container.querySelectorAll('[data-valid-target="true"]')).toHaveLength(0);
+      expect(inactivePhase.onMoveTokens).not.toHaveBeenCalled();
+    }
+  });
+
+  it('highlights valid targets on click and commits MOVE_SUM or forced MOVE_SINGLE on destination click', () => {
+    const onlyActiveToken = [
+      makeToken('p-red', 'RED', 0, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 1, 'JAIL_RED', -1),
+    ];
+
+    const sumCase = renderBoard({ tokens: onlyActiveToken, pendingDice: [3, 5] });
+    fireEvent.click(sumCase.container.querySelector('[data-token-key="p-red-0"]')!);
+
+    const validTargets = Array.from(
+      sumCase.container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(validTargets.sort()).toEqual(['TRACK_03', 'TRACK_05', 'TRACK_08']);
+
+    fireEvent.click(sumCase.container.querySelector('[data-valid-target="true"][data-node-id="TRACK_08"]')!);
+    expect(sumCase.onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(sumCase.onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_08' },
+    ]);
+
+    const singleOnlyCase = renderBoard({ tokens: onlyActiveToken, pendingDice: [3, 5] });
+    fireEvent.click(singleOnlyCase.container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(singleOnlyCase.container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+    expect(singleOnlyCase.onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(singleOnlyCase.onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_03' },
+    ]);
+  });
+
+  it('supports drag and drop onto valid target nodes and cancels cleanly when dropped outside', () => {
+    const tokens = [makeToken('p-red', 'RED', 0, 'TRACK_00', 0)];
+    const { container, svg, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [2, 4],
+    });
+
+    const tokenEl = container.querySelector('[data-token-key="p-red-0"]')!;
+    const startPos = getTokenPosition('TRACK_00', 0, 1, 0);
+    const validTargetPos = BOARD_LAYOUT.TRACK_06;
+
+    fireEvent.pointerDown(tokenEl, {
+      clientX: startPos.x,
+      clientY: startPos.y,
+      pointerId: 1,
+    });
+    fireEvent.pointerMove(svg!, {
+      clientX: 15,
+      clientY: 15,
+      pointerId: 1,
+    });
+    fireEvent.pointerUp(svg!, {
+      clientX: 15,
+      clientY: 15,
+      pointerId: 1,
+    });
+    expect(onMoveTokens).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(tokenEl, {
+      clientX: startPos.x,
+      clientY: startPos.y,
+      pointerId: 2,
+    });
+    fireEvent.pointerMove(svg!, {
+      clientX: validTargetPos.x + 8,
+      clientY: validTargetPos.y - 6,
+      pointerId: 2,
+    });
+    expect(
+      container.querySelector('[data-drop-active="true"]')?.getAttribute('data-node-id'),
+    ).toBe('TRACK_06');
+
+    fireEvent.pointerUp(svg!, {
+      clientX: validTargetPos.x + 8,
+      clientY: validTargetPos.y - 6,
+      pointerId: 2,
+    });
+    expect(onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_06' },
+    ]);
+  });
+
+  it('stages split die move for second distinct token, supports Escape/cancel, and allows optional single-die confirm', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 1, 'TRACK_10', 10),
+    ];
+    const { container, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+    });
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+
+    expect(onMoveTokens).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).toBe('true');
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).not.toBe('true');
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+
+    const confirmSingleBtn = screen.getByRole('button', {
+      name: /Confirmar solo este dado/i,
+    });
+    expect(confirmSingleBtn).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(
+      screen.queryByRole('button', { name: /Confirmar solo este dado/i }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    const splitTargets = Array.from(
+      container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(splitTargets).toEqual(['TRACK_15']);
+
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_15"]')!);
+    expect(onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_03' },
+      { token_id: 1, to_node_id: 'TRACK_15' },
+    ]);
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar solo este dado/i }));
+    expect(onMoveTokens).toHaveBeenCalledTimes(2);
+    expect(onMoveTokens).toHaveBeenLastCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_03' },
+    ]);
+  });
+
+  it('ignores jail/META tokens during normal movement, deduplicates doubles, and requires exact count to reach META', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'META', 71),
+      makeToken('p-red', 'RED', 2, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 3, 'HOME_RED_5', 69),
+    ];
+
+    const doubles = renderBoard({ tokens, pendingDice: [4, 4] });
+    fireEvent.click(doubles.container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(doubles.container.querySelector('[data-token-key="p-red-1"]')!);
+    expect(doubles.container.querySelectorAll('[data-valid-target="true"]')).toHaveLength(0);
+
+    fireEvent.click(doubles.container.querySelector('[data-token-key="p-red-2"]')!);
+    const doubleTargets = Array.from(
+      doubles.container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(doubleTargets.sort()).toEqual(['TRACK_04', 'TRACK_08']);
+
+    const exactMetaTokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'META', 71),
+      makeToken('p-red', 'RED', 2, 'META', 71),
+      makeToken('p-red', 'RED', 3, 'HOME_RED_5', 69),
+    ];
+    const exactMeta = renderBoard({ tokens: exactMetaTokens, pendingDice: [5, 2] });
+    fireEvent.click(exactMeta.container.querySelector('[data-token-key="p-red-3"]')!);
+    const metaTargets = Array.from(
+      exactMeta.container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(metaTargets).toEqual(['META']);
+
+    fireEvent.click(exactMeta.container.querySelector('[data-valid-target="true"][data-node-id="META"]')!);
+    expect(exactMeta.onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 3, to_node_id: 'META' },
+    ]);
+  });
+
+  it('handles jailSingleMoveDie and WAIT_CROWN_CHOICE token selection', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'TRACK_12', 12),
+      makeToken('p-red', 'RED', 2, 'META', 71),
+    ];
+
+    const jailChoiceView = renderBoard({
+      tokens,
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [5, 5],
+      jailSingleMoveDie: 5,
+    });
+    fireEvent.click(jailChoiceView.container.querySelector('[data-token-key="p-red-0"]')!);
+    expect(jailChoiceView.container.querySelectorAll('[data-valid-target="true"]')).toHaveLength(0);
+
+    fireEvent.click(jailChoiceView.container.querySelector('[data-token-key="p-red-1"]')!);
+    const jailMoveTargets = Array.from(
+      jailChoiceView.container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(jailMoveTargets).toEqual(['TRACK_17']);
+
+    fireEvent.click(
+      jailChoiceView.container.querySelector('[data-valid-target="true"][data-node-id="TRACK_17"]')!,
+    );
+    expect(jailChoiceView.onJailSingleMove).toHaveBeenCalledTimes(1);
+    expect(jailChoiceView.onJailSingleMove).toHaveBeenCalledWith({
+      token_id: 1,
+      to_node_id: 'TRACK_17',
+    });
+    expect(jailChoiceView.onMoveTokens).not.toHaveBeenCalled();
+
+    const crownView = renderBoard({
+      tokens,
+      turnPhase: 'WAIT_CROWN_CHOICE',
+      pendingDice: [2, 2],
+    });
+    fireEvent.click(crownView.container.querySelector('[data-token-key="p-red-2"]')!);
+    expect(crownView.onCrownToken).not.toHaveBeenCalled();
+
+    fireEvent.click(crownView.container.querySelector('[data-token-key="p-red-0"]')!);
+    expect(crownView.onCrownToken).toHaveBeenCalledWith(0);
+
+    fireEvent.click(crownView.container.querySelector('[data-token-key="p-red-1"]')!);
+    expect(crownView.onCrownToken).toHaveBeenCalledWith(1);
+  });
+
+  it('highlights recommended move token and destination without blocking other valid moves', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 1, 'TRACK_10', 10),
+    ];
+    const { container, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+      recommendedMoves: [{ token_id: 0, to_node_id: 'TRACK_08' }],
+    });
+
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-recommended'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-recommended-target'),
+    ).toBe('true');
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_18"]')!);
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 1, to_node_id: 'TRACK_18' },
+    ]);
+  });
+});

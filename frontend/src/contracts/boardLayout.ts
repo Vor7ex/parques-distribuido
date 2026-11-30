@@ -35,30 +35,24 @@ const QUADRANT_COLORS: readonly PlayerColor[] = [
   'GREEN',
 ];
 
-const ARM_LATERAL_X = 54;
-const ARM_INBOUND_Y: readonly number[] = [210, 246, 282, 318, 354];
-const ARM_OUTBOUND_Y: readonly number[] = [354, 318, 282, 246];
-const HOME_LANE_Y: readonly number[] = [318, 282, 246, 210, 174, 138, 102];
+const ARM_LATERAL_X = 74;
+const ARM_INBOUND_Y: readonly number[] = [216, 252, 288, 324, 360];
+const ARM_OUTBOUND_Y: readonly number[] = [360, 324, 288, 252];
+const HOME_LANE_Y: readonly number[] = [324, 288, 252, 216, 180, 144, 108];
 
 function buildInwardCornerOffsets(): Point2D[] {
-  const arcCx = 196;
-  const arcCy = 196;
-  const startDx = ARM_LATERAL_X - arcCx;
-  const startDy = ARM_INBOUND_Y[0] - arcCy;
-  const endDx = ARM_INBOUND_Y[0] - arcCx;
-  const endDy = ARM_LATERAL_X - arcCy;
-  const radius = Math.hypot(startDx, startDy);
-  const startAngle = Math.atan2(startDy, startDx);
-  const rawEndAngle = Math.atan2(endDy, endDx);
-  const endAngle = rawEndAngle < startAngle ? rawEndAngle + 2 * Math.PI : rawEndAngle;
-  const sweep = endAngle - startAngle;
+  const arcCx = 198;
+  const arcCy = 198;
+  const rMid = 124;
+  const startAngle = Math.PI;
+  const sweep = Math.PI / 2;
 
   const offsets: Point2D[] = [];
   for (let k = 1; k <= 6; k += 1) {
-    const angle = startAngle + (sweep * k) / 7;
+    const angle = startAngle + (sweep * (k - 0.5)) / 6;
     offsets.push({
-      x: Number((arcCx + radius * Math.cos(angle)).toFixed(3)),
-      y: Number((arcCy + radius * Math.sin(angle)).toFixed(3)),
+      x: Number((arcCx + rMid * Math.cos(angle)).toFixed(3)),
+      y: Number((arcCy + rMid * Math.sin(angle)).toFixed(3)),
     });
   }
   return offsets;
@@ -67,10 +61,10 @@ function buildInwardCornerOffsets(): Point2D[] {
 const CURVED_CORNER_OFFSETS: readonly Point2D[] = buildInwardCornerOffsets();
 
 const JAIL_POCKETS: readonly Point2D[] = [
-  { x: -24, y: -24 },
-  { x: 24, y: -24 },
-  { x: -24, y: 24 },
-  { x: 24, y: 24 },
+  { x: -31, y: -31 },
+  { x: 31, y: -31 },
+  { x: -31, y: 31 },
+  { x: 31, y: 31 },
 ];
 
 function rotateOffsetCcw90(dx: number, dy: number, quarterTurns: number): Point2D {
@@ -90,9 +84,9 @@ function rotateOffsetCcw90(dx: number, dy: number, quarterTurns: number): Point2
 function getArmCellSize(quarterTurns: number): { width: number; height: number; angleDeg: number } {
   const turns = ((quarterTurns % 4) + 4) % 4;
   if (turns === 1 || turns === 3) {
-    return { width: 30, height: 44, angleDeg: turns === 1 ? 0 : 180 };
+    return { width: 36, height: 74, angleDeg: turns === 1 ? 0 : 180 };
   }
-  return { width: 44, height: 30, angleDeg: turns === 0 ? 90 : -90 };
+  return { width: 74, height: 36, angleDeg: 0 };
 }
 
 function buildAllBoardNodes(): BoardNodeLayout[] {
@@ -204,7 +198,7 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
       });
     }
 
-    const jailPos = rotateOffsetCcw90(292, 292, q);
+    const jailPos = rotateOffsetCcw90(244.5, 244.5, q);
     nodes.push({
       nodeId: `JAIL_${color}` as NodeId,
       kind: 'JAIL',
@@ -212,8 +206,8 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
       ownerColor: color,
       x: jailPos.x,
       y: jailPos.y,
-      width: 112,
-      height: 112,
+      width: 267,
+      height: 267,
       angleDeg: 0,
     });
   }
@@ -225,8 +219,8 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
     ownerColor: null,
     x: BOARD_CENTER,
     y: BOARD_CENTER,
-    width: 162,
-    height: 162,
+    width: 180,
+    height: 180,
     angleDeg: 0,
   });
 

@@ -1,0 +1,114 @@
+.wrapper {
+  width: min(100%, 640px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hudBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.75rem 0.95rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: var(--status-warning-soft);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 70%),
+    0 3px 0 var(--surface-ledge);
+}
+
+.hudText {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hudActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.hudButton {
+  padding: 0.42rem 0.8rem;
+  font-size: 0.84rem;
+}
+
+.boardFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0.55rem;
+  border: 2.5px solid var(--ink);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 80%),
+    0 5px 0 var(--surface-ledge);
+}
+
+.boardSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+.tokenInteractive {
+  cursor: grab;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.tokenInteractive:hover {
+  filter: brightness(1.06);
+}
+
+.tokenInteractive:focus-visible {
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
+.tokenDragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+.targetInteractive {
+  cursor: pointer;
+}
+
+.targetInteractive:focus-visible {
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+@keyframes pulseRing {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.targetPulse {
+  animation: pulseRing 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tokenInteractive {
+    transition: none;
+  }
+
+  .targetPulse {
+    animation: none;
+  }
+}

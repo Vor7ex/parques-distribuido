@@ -1,0 +1,552 @@
+import {
+  BOARD_LAYOUT,
+  BOARD_VIEWBOX_SIZE,
+  findNearestNodeId,
+  getTokenPosition,
+  type BoardNodeLayout,
+  type Point2D,
+} from '../contracts/boardLayout';
+import { advanceNode } from '../contracts/boardRules';
+import type {
+  DieValue,
+  MoveIntent,
+  NodeId,
+  PlayerColor,
+  TokenId,
+  TokenSnapshot,
+  TurnPhase,
+} from '../contracts/events';
+
+export interface StagedSplitMove {
+  tokenId: TokenId;
+  fromNodeId: NodeId;
+  toNodeId: NodeId;
+  usedSteps: DieValue;
+  remainingDie: DieValue;
+}
+
+export interface TargetOption {
+  nodeId: NodeId;
+  steps: number;
+  label: string;
+  usesBothDice: boolean;
+  remainingDie: DieValue | null;
+}
+
+export interface DragState {
+  token: TokenSnapshot;
+  startPoint: Point2D;
+  currentPoint: Point2D;
+  moved: boolean;
+  validTargets: TargetOption[];
+  hoveredTarget: TargetOption | null;
+}
+
+export interface TokenRenderEntry {
+  token: TokenSnapshot;
+  slot: number;
+  total: number;
+  effectiveNode: NodeId;
+  pos: Point2D;
+  radius: number;
+  interactive: boolean;
+}
+
+export interface ColorPalette {
+  label: string;
+  shortCode: string;
+  fill: string;
+  softFill: string;
+  side: string;
+}
+
+export const COLOR_PALETTES: Record<PlayerColor, ColorPalette> = {
+  RED: {
+    label: 'Rojo',
+    shortCode: 'R',
+    fill: '#e63946',
+    softFill: '#fde8ea',
+    side: '#a31b26',
+  },
+  YELLOW: {
+    label: 'Amarillo',
+    shortCode: 'A',
+    fill: '#f4b400',
+    softFill: '#fef6db',
+    side: '#a87400',
+  },
+  BLUE: {
+    label: 'Azul',
+    shortCode: 'Z',
+    fill: '#2b6cb0',
+    softFill: '#e6effa',
+    side: '#1a497d',
+  },
+  GREEN: {
+    label: 'Verde',
+    shortCode: 'V',
+    fill: '#2a9d60',
+    softFill: '#e3f5ec',
+    side: '#186a3e',
+  },
+};
+
+export const DRAG_THRESHOLD_SVG_UNITS = 6;
+export const DROP_SNAP_RADIUS_SVG_UNITS = 42;
+
+export function buildTurnKey(
+  activeParticipantId: string | null,
+  turnPhase: TurnPhase | null,
+  pendingDice: readonly [DieValue, DieValue] | null,
+  jailSingleMoveDie: DieValue | null | undefined,
+  tokens: readonly TokenSnapshot[],
+): string {
+  const sig = tokens
+    .map((t) => `${t.participant_id}:${t.token_id}:${t.node_id}`)
+    .join('|');
+  return `${activeParticipantId ?? ''}|${turnPhase ?? ''}|${pendingDice?.[0] ?? ''}-${pendingDice?.[1] ?? ''}|${jailSingleMoveDie ?? ''}|${sig}`;
+}
+
+export function extractRecommendedIds(
+  isLocalTurn: boolean,
+  recommendedMoves: readonly MoveIntent[] | undefined,
+): { tokenIds: Set<TokenId>; targetIds: Set<NodeId> } {
+  const tokenIds = new Set<TokenId>();
+  const targetIds = new Set<NodeId>();
+  if (!isLocalTurn || !recommendedMoves) {
+    return { tokenIds, targetIds };
+  }
+  for (const move of recommendedMoves) {
+    tokenIds.add(move.token_id);
+    targetIds.add(move.to_node_id);
+  }
+  return { tokenIds, targetIds };
+}
+
+export function formatCellLabel(node: BoardNodeLayout): string {
+  if (node.kind === 'META') {
+    return 'META';
+  }
+  if (node.kind === 'JAIL') {
+    return node.ownerColor
+      ? `CÁRCEL ${COLOR_PALETTES[node.ownerColor].shortCode}`
+      : 'CÁRCEL';
+  }
+  if (node.kind === 'HOME_LANE') {
+    const stepIndex = node.nodeId.split('_')[2] ?? '0';
+    const prefix = node.ownerColor
+      ? COLOR_PALETTES[node.ownerColor].shortCode
+      : '';
+    return `${prefix}${stepIndex}`;
+  }
+  const trackNum = node.nodeId.slice(6);
+  if (node.kind === 'SALIDA') {
+    return `S·${trackNum}`;
+  }
+  if (node.kind === 'SEGURO') {
+    return `★${trackNum}`;
+  }
+  return trackNum;
+}
+
+export function clientPointToSvgPoint(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): Point2D {
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { x: clientX, y: clientY };
+  }
+  const scale = Math.min(
+    rect.width / BOARD_VIEWBOX_SIZE,
+    rect.height / BOARD_VIEWBOX_SIZE,
+  );
+  const renderedSize = BOARD_VIEWBOX_SIZE * scale;
+  const offsetX = rect.left + (rect.width - renderedSize) / 2;
+  const offsetY = rect.top + (rect.height - renderedSize) / 2;
+  return {
+    x: (clientX - offsetX) / scale,
+    y: (clientY - offsetY) / scale,
+  };
+}
+
+export function computeValidTargetsForToken(
+  token: TokenSnapshot,
+  turnPhase: TurnPhase | null,
+  pendingDice: readonly [DieValue, DieValue] | null,
+  stagedMove: StagedSplitMove | null,
+  jailSingleMoveDie: DieValue | null | undefined,
+): TargetOption[] {
+  if (token.steps_from_salida < 0 || token.node_id === 'META') {
+    return [];
+  }
+  if (jailSingleMoveDie != null) {
+    const dest = advanceNode(token.node_id, token.color, jailSingleMoveDie);
+    if (!dest) {
+      return [];
+    }
+    return [
+      {
+        nodeId: dest,
+        steps: jailSingleMoveDie,
+        label: `+${jailSingleMoveDie}`,
+        usesBothDice: true,
+        remainingDie: null,
+      },
+    ];
+  }
+  if (turnPhase !== 'WAIT_ACTION' || !pendingDice) {
+    return [];
+  }
+  const [d1, d2] = pendingDice;
+  if (stagedMove) {
+    if (token.token_id === stagedMove.tokenId) {
+      return [];
+    }
+    const dest = advanceNode(
+      token.node_id,
+      token.color,
+      stagedMove.remainingDie,
+    );
+    if (!dest) {
+      return [];
+    }
+    return [
+      {
+        nodeId: dest,
+        steps: stagedMove.remainingDie,
+        label: `+${stagedMove.remainingDie}`,
+        usesBothDice: false,
+        remainingDie: null,
+      },
+    ];
+  }
+
+  const stepCandidates: Array<{
+    steps: number;
+    usesBothDice: boolean;
+    remainingDie: DieValue | null;
+  }> = [
+    { steps: d1 + d2, usesBothDice: true, remainingDie: null },
+    { steps: d1, usesBothDice: false, remainingDie: d2 },
+  ];
+  if (d2 !== d1) {
+    stepCandidates.push({ steps: d2, usesBothDice: false, remainingDie: d1 });
+  }
+
+  const options: TargetOption[] = [];
+  const seenNodes = new Set<NodeId>();
+  for (const candidate of stepCandidates) {
+    const dest = advanceNode(token.node_id, token.color, candidate.steps);
+    if (!dest || seenNodes.has(dest)) {
+      continue;
+    }
+    seenNodes.add(dest);
+    options.push({
+      nodeId: dest,
+      steps: candidate.steps,
+      label: `+${candidate.steps}`,
+      usesBothDice: candidate.usesBothDice,
+      remainingDie: candidate.remainingDie,
+    });
+  }
+  return options;
+}
+
+export function canInteractBoardToken(
+  token: TokenSnapshot,
+  isLocalTurn: boolean,
+  localParticipantId: string | null,
+  turnPhase: TurnPhase | null,
+  pendingDice: readonly [DieValue, DieValue] | null,
+  stagedMove: StagedSplitMove | null,
+  jailSingleMoveDie: DieValue | null | undefined,
+): boolean {
+  if (!isLocalTurn || token.participant_id !== localParticipantId) {
+    return false;
+  }
+  if (turnPhase === 'WAIT_CROWN_CHOICE') {
+    return token.node_id !== 'META';
+  }
+  if (stagedMove && stagedMove.tokenId === token.token_id) {
+    return true;
+  }
+  return (
+    computeValidTargetsForToken(
+      token,
+      turnPhase,
+      pendingDice,
+      stagedMove,
+      jailSingleMoveDie,
+    ).length > 0
+  );
+}
+
+export function canAnyOtherTokenAdvance(
+  tokens: readonly TokenSnapshot[],
+  localParticipantId: string | null,
+  excludeTokenId: TokenId,
+  steps: DieValue,
+): boolean {
+  if (!localParticipantId) {
+    return false;
+  }
+  return tokens.some(
+    (t) =>
+      t.participant_id === localParticipantId &&
+      t.token_id !== excludeTokenId &&
+      t.steps_from_salida >= 0 &&
+      t.node_id !== 'META' &&
+      advanceNode(t.node_id, t.color, steps) !== null,
+  );
+}
+
+export function resolveTokenRadius(
+  effectiveNode: NodeId,
+  totalInNode: number,
+): number {
+  const nodeKind = BOARD_LAYOUT[effectiveNode]?.kind ?? 'ORDINARY';
+  if (totalInNode > 1 && nodeKind !== 'JAIL' && nodeKind !== 'META') {
+    return 9.5;
+  }
+  return 13.5;
+}
+
+export function buildTokensByNodeMap(
+  tokens: readonly TokenSnapshot[],
+  stagedMove: StagedSplitMove | null,
+  localParticipantId: string | null,
+): {
+  grouped: Map<NodeId, TokenSnapshot[]>;
+  effectiveNodeByKey: Map<string, NodeId>;
+} {
+  const grouped = new Map<NodeId, TokenSnapshot[]>();
+  const effectiveNodeByKey = new Map<string, NodeId>();
+  for (const token of tokens) {
+    const key = `${token.participant_id}-${token.token_id}`;
+    const isStagedToken =
+      stagedMove !== null &&
+      token.participant_id === localParticipantId &&
+      token.token_id === stagedMove.tokenId;
+    const effectiveNode = isStagedToken ? stagedMove.toNodeId : token.node_id;
+    effectiveNodeByKey.set(key, effectiveNode);
+    const list = grouped.get(effectiveNode);
+    if (list) {
+      list.push(token);
+    } else {
+      grouped.set(effectiveNode, [token]);
+    }
+  }
+  return { grouped, effectiveNodeByKey };
+}
+
+export function partitionBoardTokens(
+  grouped: Map<NodeId, TokenSnapshot[]>,
+  effectiveNodeByKey: Map<string, NodeId>,
+  isLocalTurn: boolean,
+  localParticipantId: string | null,
+  turnPhase: TurnPhase | null,
+  pendingDice: readonly [DieValue, DieValue] | null,
+  stagedMove: StagedSplitMove | null,
+  jailSingleMoveDie: DieValue | null | undefined,
+): {
+  passiveTokens: TokenRenderEntry[];
+  activeTokens: TokenRenderEntry[];
+} {
+  const passiveTokens: TokenRenderEntry[] = [];
+  const activeTokens: TokenRenderEntry[] = [];
+  for (const [, list] of grouped.entries()) {
+    const total = list.length;
+    list.forEach((token, slot) => {
+      const key = `${token.participant_id}-${token.token_id}`;
+      const effectiveNode = effectiveNodeByKey.get(key) ?? token.node_id;
+      const entry: TokenRenderEntry = {
+        token,
+        slot,
+        total,
+        effectiveNode,
+        pos: getTokenPosition(effectiveNode, slot, total, token.token_id),
+        radius: resolveTokenRadius(effectiveNode, total),
+        interactive: canInteractBoardToken(
+          token,
+          isLocalTurn,
+          localParticipantId,
+          turnPhase,
+          pendingDice,
+          stagedMove,
+          jailSingleMoveDie,
+        ),
+      };
+      if (entry.interactive) {
+        activeTokens.push(entry);
+      } else {
+        passiveTokens.push(entry);
+      }
+    });
+  }
+  return { passiveTokens, activeTokens };
+}
+
+export function advanceDragState(
+  dragState: DragState,
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): DragState | null {
+  const point = clientPointToSvgPoint(svg, clientX, clientY);
+  const moved =
+    dragState.moved ||
+    Math.hypot(
+      point.x - dragState.startPoint.x,
+      point.y - dragState.startPoint.y,
+    ) >= DRAG_THRESHOLD_SVG_UNITS;
+  if (!moved) {
+    return null;
+  }
+  const candidateIds = dragState.validTargets.map((t) => t.nodeId);
+  const nearestId = findNearestNodeId(
+    point,
+    DROP_SNAP_RADIUS_SVG_UNITS,
+    candidateIds,
+  );
+  const hoveredTarget = nearestId
+    ? (dragState.validTargets.find((t) => t.nodeId === nearestId) ?? null)
+    : null;
+  return {
+    ...dragState,
+    currentPoint: point,
+    moved: true,
+    hoveredTarget,
+  };
+}
+
+export function resolveDropTarget(
+  dragState: DragState,
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): TargetOption | null {
+  const point = clientPointToSvgPoint(svg, clientX, clientY);
+  const candidateIds = dragState.validTargets.map((t) => t.nodeId);
+  const nearestId = findNearestNodeId(
+    point,
+    DROP_SNAP_RADIUS_SVG_UNITS,
+    candidateIds,
+  );
+  if (!nearestId) {
+    return null;
+  }
+  return dragState.validTargets.find((t) => t.nodeId === nearestId) ?? null;
+}
+
+export function buildHomeSpineLine(color: PlayerColor): {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+} {
+  const start = BOARD_LAYOUT[`HOME_${color}_0` as NodeId];
+  const meta = BOARD_LAYOUT.META;
+  return { x1: start.x, y1: start.y, x2: meta.x, y2: meta.y };
+}
+
+export function buildTokensByKeyMap(
+  tokens: readonly TokenSnapshot[],
+): Map<string, TokenSnapshot> {
+  const map = new Map<string, TokenSnapshot>();
+  for (const token of tokens) {
+    map.set(`${token.participant_id}-${token.token_id}`, token);
+  }
+  return map;
+}
+
+export function createDragStartState(
+  token: TokenSnapshot,
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  validTargets: TargetOption[],
+): DragState {
+  const point = clientPointToSvgPoint(svg, clientX, clientY);
+  return {
+    token,
+    startPoint: point,
+    currentPoint: point,
+    moved: false,
+    validTargets,
+    hoveredTarget: null,
+  };
+}
+
+export function findDraggedEntry(
+  dragState: DragState | null,
+  activeTokens: readonly TokenRenderEntry[],
+): TokenRenderEntry | null {
+  if (!dragState?.moved) {
+    return null;
+  }
+  return (
+    activeTokens.find(
+      ({ token }) =>
+        dragState.token.participant_id === token.participant_id &&
+        dragState.token.token_id === token.token_id,
+    ) ?? null
+  );
+}
+
+export type CommitOutcome =
+  | { kind: 'JAIL_SINGLE'; move: MoveIntent }
+  | { kind: 'MOVE'; moves: [MoveIntent] | [MoveIntent, MoveIntent] }
+  | { kind: 'STAGE'; stagedMove: StagedSplitMove };
+
+export function resolveCommitOutcome(
+  token: TokenSnapshot,
+  target: TargetOption,
+  tokens: readonly TokenSnapshot[],
+  localParticipantId: string | null,
+  stagedMove: StagedSplitMove | null,
+  jailSingleMoveDie: DieValue | null | undefined,
+): CommitOutcome {
+  if (jailSingleMoveDie != null) {
+    return {
+      kind: 'JAIL_SINGLE',
+      move: { token_id: token.token_id, to_node_id: target.nodeId },
+    };
+  }
+  if (stagedMove) {
+    return {
+      kind: 'MOVE',
+      moves: [
+        { token_id: stagedMove.tokenId, to_node_id: stagedMove.toNodeId },
+        { token_id: token.token_id, to_node_id: target.nodeId },
+      ],
+    };
+  }
+  if (
+    target.usesBothDice ||
+    target.remainingDie === null ||
+    !canAnyOtherTokenAdvance(
+      tokens,
+      localParticipantId,
+      token.token_id,
+      target.remainingDie,
+    )
+  ) {
+    return {
+      kind: 'MOVE',
+      moves: [{ token_id: token.token_id, to_node_id: target.nodeId }],
+    };
+  }
+  return {
+    kind: 'STAGE',
+    stagedMove: {
+      tokenId: token.token_id,
+      fromNodeId: token.node_id,
+      toNodeId: target.nodeId,
+      usedSteps: target.steps as DieValue,
+      remainingDie: target.remainingDie,
+    },
+  };
+}
+

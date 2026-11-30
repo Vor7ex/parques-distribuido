@@ -150,8 +150,8 @@ describe('contracts/boardLayout (T034)', () => {
       const metaGap =
         distance(lastHome, BOARD_LAYOUT.META) -
         BOARD_LAYOUT.META.width / 2 -
-        15;
-      expect(metaGap).toBeCloseTo(6, 4);
+        18;
+      expect(metaGap).toBeCloseTo(0, 4);
 
       const jailNode = BOARD_LAYOUT[`JAIL_${color}` as NodeId];
       const salidaNode = BOARD_LAYOUT[EXPECTED_SALIDA[color]];
