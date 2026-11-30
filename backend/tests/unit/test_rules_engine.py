@@ -525,3 +525,120 @@ def test_out_of_turn_and_wrong_phase_actions_raise_domain_errors() -> None:
     with pytest.raises(DomainError) as wrong_phase:
         engine.apply_move_token(room, "p1", [{"token_id": 0, "to_node_id": "TRACK_05"}])
     assert wrong_phase.value.code is ErrorCode.INVALID_PHASE
+
+
+def test_rules_engine_defaults_to_secrets_system_random() -> None:
+    """RulesEngine defaults its RNG to secrets.SystemRandom for centralized dice generation."""
+    import secrets
+
+    engine = RulesEngine()
+    assert isinstance(engine.rng, secrets.SystemRandom)
+
+
+def test_no_passage_blocking_and_multiple_captures_without_friendly_capture() -> None:
+    """Tokens pass freely over occupied cells; landing on ORDINARY captures all rivals and spares allies."""
+    engine = RulesEngine(rng=_ScriptedRng([3, 2]))
+    room = _make_room(
+        [
+            ("p1", "Ana", PlayerColor.RED),
+            ("p2", "Luis", PlayerColor.YELLOW),
+            ("p3", "Mia", PlayerColor.BLUE),
+        ]
+    )
+    p1 = _get_participant(room, "p1")
+    p2 = _get_participant(room, "p2")
+    p3 = _get_participant(room, "p3")
+
+    # Intermediate cell TRACK_03 has 2 stacked rival tokens (no blocking!)
+    p1.tokens[0].node_id = "TRACK_01"
+    p1.tokens[0].steps_from_salida = 1
+    p1.tokens[1].node_id = "TRACK_06"  # friendly ally on final ORDINARY cell
+    p1.tokens[1].steps_from_salida = 6
+
+    p2.tokens[0].node_id = "TRACK_03"
+    p2.tokens[0].steps_from_salida = 54
+    p3.tokens[0].node_id = "TRACK_03"
+    p3.tokens[0].steps_from_salida = 37
+
+    # Final destination TRACK_06 also has 2 rival tokens from p2 and p3
+    p2.tokens[1].node_id = "TRACK_06"
+    p2.tokens[1].steps_from_salida = 57
+    p3.tokens[1].node_id = "TRACK_06"
+    p3.tokens[1].steps_from_salida = 40
+
+    engine.roll_dice(room, "p1")
+    outcome = engine.apply_move_token(
+        room, "p1", [{"token_id": 0, "to_node_id": "TRACK_06"}]
+    )
+
+    assert p1.tokens[0].node_id == "TRACK_06"
+    assert p1.tokens[1].node_id == "TRACK_06"  # friendly token NOT captured
+    assert p2.tokens[0].node_id == "TRACK_03"  # intermediate untouched
+    assert p3.tokens[0].node_id == "TRACK_03"  # intermediate untouched
+    assert p2.tokens[1].node_id == "JAIL_YELLOW"
+    assert p3.tokens[1].node_id == "JAIL_BLUE"
+    assert len(outcome.captures) == 2
+
+
+def test_move_split_can_capture_on_both_final_destinations() -> None:
+    """MOVE_SPLIT evaluates and triggers captures at each moved token's final destination."""
+    engine = RulesEngine(rng=_ScriptedRng([2, 4]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1 = _get_participant(room, "p1")
+    p2 = _get_participant(room, "p2")
+
+    p1.tokens[0].node_id = "TRACK_01"
+    p1.tokens[0].steps_from_salida = 1
+    p1.tokens[1].node_id = "TRACK_10"
+    p1.tokens[1].steps_from_salida = 10
+
+    p2.tokens[0].node_id = "TRACK_03"  # TRACK_01 + 2
+    p2.tokens[0].steps_from_salida = 54
+    p2.tokens[1].node_id = "TRACK_14"  # TRACK_10 + 4
+    p2.tokens[1].steps_from_salida = 65
+
+    engine.roll_dice(room, "p1")
+    outcome = engine.apply_move_token(
+        room,
+        "p1",
+        [
+            {"token_id": 0, "to_node_id": "TRACK_03"},
+            {"token_id": 1, "to_node_id": "TRACK_14"},
+        ],
+    )
+
+    assert outcome.action_kind == "MOVE_SPLIT"
+    assert p2.tokens[0].node_id == "JAIL_YELLOW"
+    assert p2.tokens[1].node_id == "JAIL_YELLOW"
+    assert len(outcome.captures) == 2
+
+
+def test_crowning_fourth_token_on_three_pairs_wins_match() -> None:
+    """Crowning the 4th remaining token after 3 consecutive pairs finishes the match immediately."""
+    engine = RulesEngine(rng=_ScriptedRng([1, 1, 2, 2, 3, 3]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1 = _get_participant(room, "p1")
+    for tid in range(3):
+        p1.tokens[tid].node_id = "META"
+        p1.tokens[tid].steps_from_salida = 71
+        p1.tokens[tid].is_finished = True
+    p1.tokens[3].node_id = "TRACK_02"
+    p1.tokens[3].steps_from_salida = 2
+
+    engine.roll_dice(room, "p1")
+    engine.apply_move_token(room, "p1", [{"token_id": 3, "to_node_id": "TRACK_04"}])
+    engine.roll_dice(room, "p1")
+    engine.apply_move_token(room, "p1", [{"token_id": 3, "to_node_id": "TRACK_08"}])
+    r3 = engine.roll_dice(room, "p1")
+    assert r3.turn_phase is TurnPhase.WAIT_CROWN_CHOICE
+
+    crowned = engine.apply_crown_token(room, "p1", token_id=3)
+    assert crowned.action_kind == "CROWN"
+    assert crowned.winner_participant_id == "p1"
+    assert room.status is RoomStatus.FINISHED
+    assert p1.tokens[3].node_id == "META"
+    assert p1.tokens[3].is_finished is True
