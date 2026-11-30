@@ -76,18 +76,22 @@ class WebSocketChannel:
 def perform_server_handshake(
     conn: socket.socket,
     *,
-    ping_interval: float | None = 20.0,
+    ping_interval: float | None = 10.0,
+    ping_timeout: float | None = 10.0,
     close_timeout: float = 1.0,
+    handshake_timeout: float | None = 5.0,
 ) -> WebSocketChannel:
     """Upgrade an accepted TCP socket to RFC 6455 WebSocket and return its channel."""
     ws = ServerConnection(
         conn,
         ServerProtocol(),
         ping_interval=ping_interval,
+        ping_timeout=ping_timeout,
         close_timeout=close_timeout,
     )
     try:
-        ws.handshake()
+        ws.handshake(timeout=handshake_timeout)
+        ws.start_keepalive()
     except (WebSocketException, EOFError, OSError, TimeoutError) as exc:
         with contextlib.suppress(WebSocketException, OSError):
             ws.close()

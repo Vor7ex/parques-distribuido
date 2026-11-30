@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import logging
+import signal
 import socket
 import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from src.config import ServerConfig
 from src.network.client_thread import ClientThread, ConnectionRegistry
@@ -38,15 +40,19 @@ class ParquesServer:
         dispatcher: EventDispatcher,
         registry: ConnectionRegistry | None = None,
         *,
-        ping_interval: float | None = 20.0,
+        ping_interval: float | None = 10.0,
+        ping_timeout: float | None = 10.0,
         close_timeout: float = 1.0,
+        handshake_timeout: float | None = 5.0,
         on_shutdown: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
         self.registry = registry or ConnectionRegistry()
         self.dispatcher = dispatcher
         self._ping_interval = ping_interval
+        self._ping_timeout = ping_timeout
         self._close_timeout = close_timeout
+        self._handshake_timeout = handshake_timeout
         self._on_shutdown = on_shutdown
 
         self._server_sock: socket.socket | None = None
@@ -101,7 +107,9 @@ class ParquesServer:
                 on_message=self.dispatcher.dispatch,
                 on_disconnect=self.dispatcher.handle_disconnect,
                 ping_interval=self._ping_interval,
+                ping_timeout=self._ping_timeout,
                 close_timeout=self._close_timeout,
+                handshake_timeout=self._handshake_timeout,
             )
             with self._workers_lock:
                 self._workers = [w for w in self._workers if w.is_alive()]
@@ -111,12 +119,23 @@ class ParquesServer:
     def serve_forever(self) -> None:
         """Start the server if needed and block until shutdown is requested."""
         self.start()
+        previous_handlers: dict[int, Any] = {}
+        if threading.current_thread() is threading.main_thread():
+            def _request_stop(signum: int, _frame: object) -> None:
+                _LOGGER.info("Shutdown signal (%s) received", signum)
+                self._stop_event.set()
+
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                previous_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _request_stop)
         try:
             while not self._stop_event.wait(timeout=0.5):
                 continue
         except KeyboardInterrupt:
             _LOGGER.info("Shutdown signal received")
         finally:
+            for sig, prev in previous_handlers.items():
+                signal.signal(sig, prev)
             self.shutdown()
 
     def shutdown(self) -> None:
@@ -165,8 +184,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def create_server(
     config: ServerConfig,
     *,
-    ping_interval: float | None = 20.0,
+    ping_interval: float | None = 10.0,
+    ping_timeout: float | None = 10.0,
     close_timeout: float = 1.0,
+    handshake_timeout: float | None = 5.0,
 ) -> ParquesServer:
     """Build a ParquesServer wired with persistent repositories, services, and Session Guard."""
     user_repo = SQLiteUserRepository(config.db_path)
@@ -195,7 +216,9 @@ def create_server(
         dispatcher=dispatcher,
         registry=registry,
         ping_interval=ping_interval,
+        ping_timeout=ping_timeout,
         close_timeout=close_timeout,
+        handshake_timeout=handshake_timeout,
         on_shutdown=match_service.shutdown,
     )
 

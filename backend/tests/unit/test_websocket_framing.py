@@ -122,6 +122,22 @@ def test_rfc6455_handshake_success_and_invalid_request() -> None:
         bad_client.close()
 
 
+def test_handshake_times_out_when_client_sends_nothing() -> None:
+    """perform_server_handshake aborts stalled TCP connections once handshake_timeout elapses."""
+    srv_sock, cli_sock = socket.socketpair()
+    try:
+        with pytest.raises(WebSocketFramingError, match="handshake failed"):
+            perform_server_handshake(
+                srv_sock,
+                ping_interval=None,
+                close_timeout=0.1,
+                handshake_timeout=0.05,
+            )
+    finally:
+        srv_sock.close()
+        cli_sock.close()
+
+
 @pytest.mark.parametrize(
     "payload_obj",
     [

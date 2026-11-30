@@ -364,3 +364,34 @@ def test_parques_server_start_closes_socket_when_bind_fails(
     finally:
         monkeypatch.undo()
         blocker.close()
+
+
+def test_parques_server_serve_forever_handles_sigterm() -> None:
+    """serve_forever shuts down cleanly and restores handlers when SIGTERM arrives."""
+    import os
+    import signal
+    import threading
+
+    registry = ConnectionRegistry()
+    dispatcher = EventDispatcher(registry)
+    shutdown_called: list[bool] = []
+    server = ParquesServer(
+        config=ServerConfig(host="127.0.0.1", port=0),
+        dispatcher=dispatcher,
+        registry=registry,
+        ping_interval=None,
+        close_timeout=0.1,
+        on_shutdown=lambda: shutdown_called.append(True),
+    )
+
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    timer = threading.Timer(0.05, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    timer.daemon = True
+    timer.start()
+    try:
+        server.serve_forever()
+        assert shutdown_called == [True]
+        assert signal.getsignal(signal.SIGTERM) is prev_sigterm
+    finally:
+        timer.cancel()
+        server.shutdown()

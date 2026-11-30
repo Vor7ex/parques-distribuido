@@ -97,8 +97,10 @@ class ClientThread(threading.Thread):
         on_disconnect: Callable[[str], None] | None = None,
         *,
         socket_id: str | None = None,
-        ping_interval: float | None = 20.0,
+        ping_interval: float | None = 10.0,
+        ping_timeout: float | None = 10.0,
         close_timeout: float = 1.0,
+        handshake_timeout: float | None = 5.0,
         daemon: bool = True,
     ) -> None:
         self.socket_id = socket_id or uuid4().hex
@@ -108,7 +110,9 @@ class ClientThread(threading.Thread):
         self._on_message = on_message
         self._on_disconnect = on_disconnect
         self._ping_interval = ping_interval
+        self._ping_timeout = ping_timeout
         self._close_timeout = close_timeout
+        self._handshake_timeout = handshake_timeout
 
     def run(self) -> None:
         channel: WebSocketChannel | None = None
@@ -117,7 +121,9 @@ class ClientThread(threading.Thread):
             channel = perform_server_handshake(
                 self._sock,
                 ping_interval=self._ping_interval,
+                ping_timeout=self._ping_timeout,
                 close_timeout=self._close_timeout,
+                handshake_timeout=self._handshake_timeout,
             )
             self._registry.register(self.socket_id, channel)
             registered = True

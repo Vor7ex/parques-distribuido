@@ -262,3 +262,74 @@ def test_concurrent_unicast_and_broadcast_delivery() -> None:
         for cli in client_socks.values():
             cli.close()
         registry.close_all()
+
+
+def test_stalled_handshake_times_out_without_registering() -> None:
+    """ClientThread exits cleanly without registering when client stalls during handshake."""
+    registry = ConnectionRegistry()
+    disconnected: list[str] = []
+
+    srv_sock, cli_sock = socket.socketpair()
+    thread = ClientThread(
+        sock=srv_sock,
+        registry=registry,
+        on_message=lambda _sid, _msg: None,
+        on_disconnect=disconnected.append,
+        socket_id="sock-stalled",
+        ping_interval=None,
+        close_timeout=0.1,
+        handshake_timeout=0.05,
+    )
+    thread.start()
+    try:
+        thread.join(timeout=1.5)
+        assert not thread.is_alive()
+        assert registry.active_ids() == []
+        assert disconnected == []
+    finally:
+        cli_sock.close()
+        registry.close_all()
+
+
+def test_ping_timeout_disconnects_silent_client() -> None:
+    """ClientThread detects silent connection loss when keepalive ping is not answered."""
+    import time
+
+    registry = ConnectionRegistry()
+    disconnected: list[str] = []
+    disconnected_event = threading.Event()
+
+    def on_disconnect(sid: str) -> None:
+        disconnected.append(sid)
+        disconnected_event.set()
+
+    srv_sock, cli_sock = socket.socketpair()
+    cli_sock.settimeout(2.0)
+    thread = ClientThread(
+        sock=srv_sock,
+        registry=registry,
+        on_message=lambda _sid, _msg: None,
+        on_disconnect=on_disconnect,
+        socket_id="sock-silent",
+        ping_interval=0.15,
+        ping_timeout=0.15,
+        close_timeout=0.1,
+        handshake_timeout=1.0,
+    )
+    thread.start()
+    try:
+        _send_client_handshake(cli_sock)
+        deadline = time.monotonic() + 0.5
+        while "sock-silent" not in registry.active_ids() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert "sock-silent" in registry.active_ids()
+
+        # Client never sends Pong frames back; keepalive must drop it promptly.
+        assert disconnected_event.wait(timeout=2.0)
+        thread.join(timeout=2.0)
+        assert not thread.is_alive()
+        assert registry.active_ids() == []
+        assert disconnected == ["sock-silent"]
+    finally:
+        cli_sock.close()
+        registry.close_all()
