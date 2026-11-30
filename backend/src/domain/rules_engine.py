@@ -318,6 +318,78 @@ class RulesEngine:
             return actor.participant_id
         return None
 
+    def _connected_initial_eligible(self, room: GameRoom) -> list[str]:
+        if room.turn_order:
+            eligible: list[str] = []
+            for pid in room.turn_order:
+                participant = self._find_participant(room, pid)
+                if participant is not None and participant.connection_status == "CONNECTED":
+                    eligible.append(pid)
+            return eligible
+        return [
+            p.participant_id
+            for p in room.participants
+            if p.connection_status == "CONNECTED"
+        ]
+
+    def _finalize_initial_winner(self, room: GameRoom, winner_id: str) -> None:
+        self._initial_states.pop(id(room), None)
+        room.status = RoomStatus.IN_PROGRESS
+        room.active_turn_index = room.turn_order.index(winner_id)
+        room.turn_phase = TurnPhase.WAIT_ROLL
+        room.pending_dice = None
+        room.consecutive_pairs = 0
+        winner = self._find_participant(room, winner_id)
+        assert winner is not None
+        room.jail_attempts_left = 3 if self._count_in_jail(winner) == 4 else 1
+
+    def handle_participant_disconnect_initial_roll(
+        self, room: GameRoom, participant_id: str
+    ) -> str | None:
+        """Update INITIAL_ROLL state after a participant disconnects; return winner_id if resolved."""
+        if room.status is not RoomStatus.INITIAL_ROLL:
+            return None
+        state = self._initial_states.get(id(room))
+        if state is None:
+            return None
+        state.eligible_ids = [
+            pid for pid in state.eligible_ids if pid != participant_id
+        ]
+        state.round_rolls.pop(participant_id, None)
+        room.initial_rolls.pop(participant_id, None)
+
+        if not state.eligible_ids:
+            self._initial_states.pop(id(room), None)
+            return None
+        if len(state.eligible_ids) == 1:
+            winner_id = state.eligible_ids[0]
+            self._finalize_initial_winner(room, winner_id)
+            return winner_id
+
+        pending = [pid for pid in state.eligible_ids if pid not in state.round_rolls]
+        if pending:
+            return None
+
+        max_total = max(state.round_rolls.values())
+        leaders = [
+            pid
+            for pid in state.eligible_ids
+            if state.round_rolls[pid] == max_total
+        ]
+        if len(leaders) == 1:
+            winner_id = leaders[0]
+            self._finalize_initial_winner(room, winner_id)
+            return winner_id
+
+        state.tie_break_round += 1
+        state.eligible_ids = leaders
+        state.round_rolls.clear()
+        return None
+
+    def advance_turn_after_disconnect(self, room: GameRoom) -> str:
+        """Clear pending turn state and advance turn rightward after active player disconnect."""
+        return self._advance_turn(room)
+
     def roll_initial(
         self, room: GameRoom, participant_id: str
     ) -> InitialRollOutcome:
@@ -329,7 +401,7 @@ class RulesEngine:
                 related_event="match.roll_initial",
             )
         participant = self._find_participant(room, participant_id)
-        if participant is None:
+        if participant is None or participant.connection_status != "CONNECTED":
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
                 "Participant is not part of this match.",
@@ -338,12 +410,10 @@ class RulesEngine:
 
         state = self._initial_states.get(id(room))
         if state is None:
-            eligible = (
-                [pid for pid in room.turn_order if self._find_participant(room, pid)]
-                if room.turn_order
-                else [p.participant_id for p in room.participants]
+            state = _InitialRollState(
+                tie_break_round=0,
+                eligible_ids=self._connected_initial_eligible(room),
             )
-            state = _InitialRollState(tie_break_round=0, eligible_ids=eligible)
             self._initial_states[id(room)] = state
 
         if participant_id not in state.eligible_ids:
@@ -386,17 +456,7 @@ class RulesEngine:
         ]
         if len(leaders) == 1:
             winner_id = leaders[0]
-            self._initial_states.pop(id(room), None)
-            room.status = RoomStatus.IN_PROGRESS
-            room.active_turn_index = room.turn_order.index(winner_id)
-            room.turn_phase = TurnPhase.WAIT_ROLL
-            room.pending_dice = None
-            room.consecutive_pairs = 0
-            winner = self._find_participant(room, winner_id)
-            assert winner is not None
-            room.jail_attempts_left = (
-                3 if self._count_in_jail(winner) == 4 else 1
-            )
+            self._finalize_initial_winner(room, winner_id)
             return InitialRollOutcome(
                 participant_id=participant_id,
                 display_name=participant.display_name,

@@ -135,8 +135,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Backend (Desarrollador Backend — Python)
 
-- [ ] T038 [P] [US3] Backend: Crear pruebas de integración de desconexión abrupta (fuera de turno, con turno activo y reducción a 1 jugador) verificando ausencia de deadlock en `backend/tests/integration/test_disconnect_concurrency.py`
-- [ ] T039 [US3] Backend: Implementar manejo de desconexión definitiva en sala y partida activa (retiro de fichas, liberación inmediata del semáforo/timer de turno, reasignación de anfitrión o victoria por defecto `DEFAULT_DISCONNECT`) en `backend/src/services/match_service.py` y `backend/src/network/client_thread.py` aplicando `data-model.md` (`Participant.connection_status`, `GameRoom.host_user_id`, `MatchRecord.finish_reason`, `MatchParticipantRecord.final_status`)
+- [X] T038 [P] [US3] Backend: Crear pruebas de integración de desconexión abrupta (fuera de turno, con turno activo y reducción a 1 jugador) verificando ausencia de deadlock en `backend/tests/integration/test_disconnect_concurrency.py`
+- [X] T039 [US3] Backend: Implementar manejo de desconexión definitiva en sala y partida activa (retiro de fichas, liberación inmediata del semáforo/timer de turno, reasignación de anfitrión o victoria por defecto `DEFAULT_DISCONNECT`) en `backend/src/services/match_service.py` y `backend/src/network/client_thread.py` aplicando `data-model.md` (`Participant.connection_status`, `GameRoom.host_user_id`, `MatchRecord.finish_reason`, `MatchParticipantRecord.final_status`)
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 

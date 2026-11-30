@@ -76,22 +76,28 @@ class MatchService:
         self._sync_sockets: list[str] = []
         self._berkeley_timer: threading.Timer | None = None
         self._captures_by_participant: dict[str, int] = {}
+        self._disconnected_tokens_in_meta: dict[str, int] = {}
         self._turn_generation: int = 0
+        self._is_shutdown: bool = False
 
     @property
     def room_service(self) -> RoomService:
         """Expose underlying RoomService."""
         return self._room_service
 
+    def _reset_active_timers_locked(self) -> None:
+        self._cancel_berkeley_timer_locked()
+        self._active_sync_id = None
+        self._sync_sockets = []
+        self._turn_generation += 1
+        self._turn_timer.cancel()
+        self._semaphore.force_release()
+
     def shutdown(self) -> None:
         """Cancel active Berkeley and turn timers cleanly during server shutdown."""
         with self._room_service.lock:
-            self._cancel_berkeley_timer_locked()
-            self._active_sync_id = None
-            self._sync_sockets = []
-            self._turn_generation += 1
-            self._turn_timer.cancel()
-            self._semaphore.force_release()
+            self._is_shutdown = True
+            self._reset_active_timers_locked()
 
     def start_match(self, requester_user_id: str, *, request_id: str | None = None) -> None:
         """Validate start preconditions, lock the global room, and initiate Berkeley sync."""
@@ -103,6 +109,7 @@ class MatchService:
             self._captures_by_participant = {
                 p.participant_id: 0 for p in room.participants
             }
+            self._disconnected_tokens_in_meta.clear()
 
             human_sockets: list[str] = []
             for participant in room.participants:
@@ -480,6 +487,138 @@ class MatchService:
                 request_id=None,
             )
 
+    def handle_disconnect(self, socket_id: str) -> None:
+        """Handle abrupt or clean socket disconnection in waiting room or active match (RF-09, RNF-02)."""
+        with self._room_service.lock:
+            session = self._auth_service.revoke_by_socket(socket_id)
+            if session is None or self._is_shutdown:
+                return
+            if self._auth_service.get_session_by_user_id(session.user_id) is not None:
+                return
+            self._handle_user_disconnect_locked(session.user_id, socket_id=socket_id)
+
+    def handle_user_disconnect(
+        self, user_id: str, *, socket_id: str | None = None
+    ) -> None:
+        """Handle explicit logout or disconnection of user_id during an active match."""
+        with self._room_service.lock:
+            if self._is_shutdown:
+                return
+            if self._auth_service.get_session_by_user_id(user_id) is not None:
+                return
+            self._handle_user_disconnect_locked(user_id, socket_id=socket_id)
+
+    def _handle_user_disconnect_locked(
+        self, user_id: str, *, socket_id: str | None
+    ) -> None:
+        room = self._room_service.room
+        if room.status is RoomStatus.WAITING:
+            if self._room_service.remove_if_present_waiting(user_id):
+                self._dispatcher.send_broadcast(
+                    event="room.state_updated",
+                    payload=self._room_service.state_payload(),
+                    request_id=None,
+                )
+            return
+
+        if room.status is RoomStatus.FINISHED:
+            return
+
+        participant = self._find_participant(room, user_id)
+        if participant is None or participant.connection_status == "DISCONNECTED":
+            return
+
+        removed_tokens = [
+            {"token_id": tok.token_id, "from_node_id": tok.node_id}
+            for tok in participant.tokens
+        ]
+        self._disconnected_tokens_in_meta[participant.participant_id] = sum(
+            1 for tok in participant.tokens if tok.is_finished
+        )
+        participant.connection_status = "DISCONNECTED"
+        participant.tokens = []
+
+        new_host_id = self._room_service.reassign_host_if_needed()
+        remaining_active = [
+            p for p in room.participants if p.connection_status == "CONNECTED"
+        ]
+
+        self._dispatcher.send_broadcast(
+            event="match.player_disconnected",
+            payload={
+                "disconnected_participant_id": participant.participant_id,
+                "display_name": participant.display_name,
+                "removed_tokens": removed_tokens,
+                "new_host_user_id": new_host_id,
+                "remaining_active_count": len(remaining_active),
+                "notice_text": f"{participant.display_name} se desconectó; sus fichas fueron retiradas.",
+            },
+            request_id=None,
+        )
+
+        if not remaining_active:
+            self._reset_active_timers_locked()
+            self._unlock_room_after_match_locked(room)
+            self._dispatcher.send_broadcast(
+                event="room.state_updated",
+                payload=self._room_service.state_payload(),
+                request_id=None,
+            )
+            return
+
+        if len(remaining_active) == 1:
+            self._reset_active_timers_locked()
+            self._complete_match_locked(
+                room,
+                winner_participant_id=remaining_active[0].participant_id,
+                finish_reason="DEFAULT_DISCONNECT",
+                request_id=None,
+            )
+            return
+
+        if room.status is RoomStatus.SYNCING:
+            if socket_id is not None and socket_id in self._sync_sockets:
+                self._sync_sockets = [s for s in self._sync_sockets if s != socket_id]
+            if (
+                self._active_sync_id is not None
+                and socket_id is not None
+                and self._berkeley.remove_expected_socket(
+                    self._active_sync_id, socket_id
+                )
+            ):
+                self._finalize_berkeley_locked(self._active_sync_id, request_id=None)
+            return
+
+        if room.status is RoomStatus.INITIAL_ROLL:
+            winner_id = self._rules.handle_participant_disconnect_initial_roll(
+                room, participant.participant_id
+            )
+            if winner_id is not None:
+                self._activate_turn_locked(
+                    room,
+                    winner_id,
+                    reason="INITIAL_WINNER",
+                    request_id=None,
+                )
+            return
+
+        if room.status is RoomStatus.IN_PROGRESS:
+            was_active = bool(
+                room.turn_order
+                and room.turn_order[room.active_turn_index] == participant.participant_id
+            )
+            if was_active:
+                self._turn_generation += 1
+                self._turn_timer.cancel()
+                self._semaphore.force_release()
+                next_id = self._rules.advance_turn_after_disconnect(room)
+                self._activate_turn_locked(
+                    room,
+                    next_id,
+                    reason="DISCONNECT",
+                    request_id=None,
+                )
+
     def _complete_match_locked(
         self,
         room: GameRoom,
@@ -503,7 +642,11 @@ class MatchService:
 
         for participant in room.participants:
             assert participant.color is not None
-            tokens_in_meta = sum(1 for tok in participant.tokens if tok.is_finished)
+            tokens_in_meta = (
+                self._disconnected_tokens_in_meta.get(participant.participant_id, 0)
+                if participant.connection_status == "DISCONNECTED"
+                else sum(1 for tok in participant.tokens if tok.is_finished)
+            )
             captures_made = self._captures_by_participant.get(
                 participant.participant_id, 0
             )
@@ -583,15 +726,10 @@ class MatchService:
             if participant.connection_status == "CONNECTED":
                 participant.tokens = []
                 remaining.append(participant)
+        if not any(not p.is_bot for p in remaining):
+            remaining = []
         room.participants = remaining
-        if not any(
-            p.participant_id == room.host_user_id and not p.is_bot
-            for p in room.participants
-        ):
-            room.host_user_id = next(
-                (p.participant_id for p in room.participants if not p.is_bot),
-                None,
-            )
+        self._room_service.reassign_host_if_needed()
         room.status = RoomStatus.WAITING
         room.turn_order = []
         room.active_turn_index = 0
@@ -605,6 +743,7 @@ class MatchService:
         room.match_id = None
         room.started_at_ms = None
         self._captures_by_participant.clear()
+        self._disconnected_tokens_in_meta.clear()
 
     def _find_participant(
         self, room: GameRoom, participant_id: str

@@ -38,7 +38,13 @@ class WebSocketChannel:
             raw = self._ws.recv()
         except ConnectionClosedOK:
             return None
-        except (ConnectionClosedError, WebSocketException, OSError, TimeoutError) as exc:
+        except (
+            ConnectionClosedError,
+            WebSocketException,
+            EOFError,
+            OSError,
+            TimeoutError,
+        ) as exc:
             raise WebSocketFramingError(f"WebSocket receive failed: {exc}") from exc
 
         if not isinstance(raw, str):

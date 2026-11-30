@@ -50,7 +50,7 @@ class ConnectionRegistry:
         try:
             channel.send_json(payload)
             return True
-        except WebSocketFramingError as exc:
+        except (WebSocketFramingError, OSError) as exc:
             _LOGGER.debug("Unicast delivery failed for %s: %s", socket_id, exc)
             return False
 
@@ -73,7 +73,7 @@ class ConnectionRegistry:
             try:
                 channel.send_json(payload)
                 delivered += 1
-            except WebSocketFramingError as exc:
+            except (WebSocketFramingError, OSError) as exc:
                 _LOGGER.debug("Broadcast delivery skipped for %s: %s", sid, exc)
         return delivered
 
@@ -133,7 +133,7 @@ class ClientThread(threading.Thread):
                         "Unhandled exception in message callback for %s",
                         self.socket_id,
                     )
-        except (WebSocketFramingError, OSError) as exc:
+        except (WebSocketFramingError, EOFError, OSError) as exc:
             _LOGGER.debug("Transport closed for %s: %s", self.socket_id, exc)
         finally:
             if registered:

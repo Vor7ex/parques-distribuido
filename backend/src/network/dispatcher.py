@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import jsonschema
 
-from src.domain.enums import ErrorCode
+from src.domain.enums import ErrorCode, RoomStatus
 from src.domain.exceptions import DomainError
 from src.network.client_thread import ConnectionRegistry
 
@@ -111,6 +111,12 @@ class EventDispatcher:
         """Associate an incoming event name with its handler and auth requirement."""
         with self._lock:
             self._handlers[event_name] = (handler, requires_auth)
+
+    def get_handler(self, event_name: str) -> EventHandler | None:
+        """Return the currently registered handler for event_name, if any."""
+        with self._lock:
+            entry = self._handlers.get(event_name)
+            return entry[0] if entry is not None else None
 
     def register_disconnect_handler(self, handler: DisconnectHandler) -> None:
         """Register a listener notified whenever a client socket disconnects."""
@@ -390,6 +396,9 @@ def register_us1_handlers(
         _broadcast_room_state(disp, request_id=envelope.get("request_id"))
 
     def handle_waiting_disconnect(socket_id: str) -> None:
+        with room_service.lock:
+            if room_service.room.status is not RoomStatus.WAITING:
+                return
         session = auth_service.revoke_by_socket(socket_id)
         if session is not None and room_service.remove_if_present_waiting(
             session.user_id
@@ -479,6 +488,18 @@ def register_us2_handlers(
             request_id=envelope.get("request_id"),
         )
 
+    prior_logout = dispatcher.get_handler("auth.logout")
+    if prior_logout is not None:
+
+        def handle_logout_with_match(
+            socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+        ) -> None:
+            session = _require_current_session(disp)
+            prior_logout(socket_id, envelope, disp)
+            match_service.handle_user_disconnect(session.user_id, socket_id=socket_id)
+
+        dispatcher.register_handler("auth.logout", handle_logout_with_match)
+
     dispatcher.register_handler("room.start_match", handle_start_match)
     dispatcher.register_handler("time.sync_client_time", handle_sync_client_time)
     dispatcher.register_handler("match.roll_initial", handle_roll_initial)
@@ -486,3 +507,4 @@ def register_us2_handlers(
     dispatcher.register_handler("match.move_token", handle_move_token)
     dispatcher.register_handler("match.jail_choice", handle_jail_choice)
     dispatcher.register_handler("match.crown_token", handle_crown_token)
+    dispatcher.register_disconnect_handler(match_service.handle_disconnect)

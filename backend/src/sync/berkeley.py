@@ -117,6 +117,18 @@ class BerkeleyCoordinator:
             )
             return len(round_state.samples) == len(round_state.expected_sockets)
 
+    def remove_expected_socket(self, sync_id: str, socket_id: str) -> bool:
+        """Drop a disconnected socket from an active round; return True if round is now complete."""
+        with self._lock:
+            round_state = self._rounds.get(sync_id)
+            if round_state is None or round_state.finalized:
+                return False
+            round_state.expected_sockets = frozenset(
+                sid for sid in round_state.expected_sockets if sid != socket_id
+            )
+            round_state.samples.pop(socket_id, None)
+            return len(round_state.samples) >= len(round_state.expected_sockets)
+
     def finalize(
         self,
         sync_id: str,

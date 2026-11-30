@@ -794,3 +794,223 @@ def test_us2_handlers_consume_session_guard_without_redundant_validate_session(
         assert validate_calls == 6
     finally:
         match_service.shutdown()
+
+
+def test_disconnect_removes_onboard_tokens_prevents_capture_and_preserves_meta_count() -> None:
+    """Disconnecting withdraws board tokens, hides them from snapshot/captures, and keeps tokens_in_meta in summary."""
+    dice = [
+        6, 5,  # u1 initial -> 11
+        1, 2,  # u2 initial -> 3
+        1, 1,  # u3 initial -> 2
+        1, 2,  # u1 rolls [1, 2] to advance past u2's former node without capturing
+    ]
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        ch2,
+        ch3,
+    ) = _setup_stack(dice)
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_Rem")
+        u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_Rem")
+        u3, tok3 = _register_and_login(dispatcher, ch3, "sock-3", "Mia_Rem")
+        for sock, tok, color in (
+            ("sock-1", tok1, "RED"),
+            ("sock-2", tok2, "YELLOW"),
+            ("sock-3", tok3, "BLUE"),
+        ):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"jr-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"cr-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "sr",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync_id = next(m for m in ch1.sent if m["event"] == "time.sync_request")["payload"]["sync_id"]
+        for sock, tok in (("sock-1", tok1), ("sock-2", tok2), ("sock-3", tok3)):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "time.sync_client_time",
+                    "request_id": f"sync-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"sync_id": sync_id, "client_time_ms": 1_000},
+                },
+            )
+        for sock, tok in (("sock-1", tok1), ("sock-2", tok2), ("sock-3", tok3)):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "match.roll_initial",
+                    "request_id": f"ir-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+
+        # Place u1 on TRACK_01, and u2 on TRACK_04 + 1 token in META
+        p1 = next(p for p in room_service.room.participants if p.participant_id == u1)
+        p1.tokens[0].node_id = "TRACK_01"
+        p1.tokens[0].steps_from_salida = 1
+        p2 = next(p for p in room_service.room.participants if p.participant_id == u2)
+        p2.tokens[0].node_id = "TRACK_04"
+        p2.tokens[0].steps_from_salida = 55
+        p2.tokens[1].node_id = "META"
+        p2.tokens[1].steps_from_salida = 71
+        p2.tokens[1].is_finished = True
+
+        # u2 disconnects -> removed_tokens lists TRACK_04, META, and JAIL_YELLOW
+        dispatcher.handle_disconnect("sock-2")
+        disc_msg = next(m for m in ch1.sent if m["event"] == "match.player_disconnected")
+        assert {
+            (rt["token_id"], rt["from_node_id"])
+            for rt in disc_msg["payload"]["removed_tokens"]
+        } == {
+            (0, "TRACK_04"),
+            (1, "META"),
+            (2, "JAIL_YELLOW"),
+            (3, "JAIL_YELLOW"),
+        }
+        assert p2.tokens == []
+
+        # u1 lands on TRACK_04 -> zero captures and u2 absent from tokens_snapshot
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r-after",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m-after",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_04"}]},
+            },
+        )
+        board_msg = next(m for m in reversed(ch1.sent) if m["event"] == "match.board_updated")
+        assert board_msg["payload"]["captures"] == []
+        assert all(t["participant_id"] != u2 for t in board_msg["payload"]["tokens_snapshot"])
+
+        # u3 disconnects -> u1 wins DEFAULT_DISCONNECT with u2's tokens_in_meta == 1 preserved
+        dispatcher.handle_disconnect("sock-3")
+        fin_msg = next(m for m in ch1.sent if m["event"] == "match.finished")
+        u2_summary = next(s for s in fin_msg["payload"]["summary"] if s["participant_id"] == u2)
+        assert u2_summary["final_status"] == "DISCONNECTED"
+        assert u2_summary["tokens_in_meta"] == 1
+    finally:
+        match_service.shutdown()
+
+
+def test_last_human_disconnect_against_bot_awards_bot_and_clears_orphaned_bot_room() -> None:
+    """When the sole human disconnects in a Human+Bot match, Bot wins DEFAULT_DISCONNECT and room resets empty."""
+    from src.domain.entities import Participant
+
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        match_repo,
+        ch1,
+        _ch2,
+        _ch3,
+    ) = _setup_stack([])
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_BotDisc")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j-bot",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c-bot",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "RED"},
+            },
+        )
+        with room_service.lock:
+            room_service.room.participants.append(
+                Participant(
+                    participant_id="bot_yellow",
+                    display_name="Bot Amarillo",
+                    is_bot=True,
+                    color=PlayerColor.YELLOW,
+                    connection_status="CONNECTED",
+                )
+            )
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "s-bot",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        match_id = room_service.room.match_id
+        assert match_id is not None
+
+        dispatcher.handle_disconnect("sock-1")
+
+        saved = match_repo.get_match_by_id(match_id)
+        assert saved is not None
+        assert saved.finish_reason == "DEFAULT_DISCONNECT"
+        assert saved.winner_user_id is None
+        assert saved.winner_name == "Bot Amarillo"
+        assert room_service.room.status is RoomStatus.WAITING
+        assert room_service.room.participants == []
+        assert room_service.room.host_user_id is None
+    finally:
+        match_service.shutdown()

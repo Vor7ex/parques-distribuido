@@ -182,6 +182,26 @@ class RoomService:
                 ],
             }
 
+    def reassign_host_if_needed(self) -> str | None:
+        """Ensure host_user_id points to a connected human participant, or None."""
+        with self._lock:
+            if any(
+                p.participant_id == self._room.host_user_id
+                and not p.is_bot
+                and p.connection_status == "CONNECTED"
+                for p in self._room.participants
+            ):
+                return self._room.host_user_id
+            self._room.host_user_id = next(
+                (
+                    p.participant_id
+                    for p in self._room.participants
+                    if not p.is_bot and p.connection_status == "CONNECTED"
+                ),
+                None,
+            )
+            return self._room.host_user_id
+
     def _find_participant(self, participant_id: str) -> Participant | None:
         for participant in self._room.participants:
             if participant.participant_id == participant_id:
@@ -192,9 +212,4 @@ class RoomService:
         self._room.participants = [
             p for p in self._room.participants if p.participant_id != participant_id
         ]
-        if self._room.host_user_id == participant_id:
-            next_human = next(
-                (p.participant_id for p in self._room.participants if not p.is_bot),
-                None,
-            )
-            self._room.host_user_id = next_human
+        self.reassign_host_if_needed()
