@@ -303,14 +303,10 @@ export function canAnyOtherTokenAdvance(
 }
 
 export function resolveTokenRadius(
-  effectiveNode: NodeId,
-  totalInNode: number,
+  _effectiveNode: NodeId,
+  _totalInNode: number,
 ): number {
-  const nodeKind = BOARD_LAYOUT[effectiveNode]?.kind ?? 'ORDINARY';
-  if (totalInNode > 1 && nodeKind !== 'JAIL' && nodeKind !== 'META') {
-    return 9.5;
-  }
-  return 13.5;
+  return 10;
 }
 
 export function buildTokensByNodeMap(

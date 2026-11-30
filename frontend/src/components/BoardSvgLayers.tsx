@@ -51,8 +51,8 @@ function getCornerWedgePath(node: BoardNodeLayout): string | null {
   const q = Math.floor(idx / 17);
   const arcCx = 198;
   const arcCy = 198;
-  const rInner = 87;
-  const rOuter = 161;
+  const rInner = 60;
+  const rOuter = 152;
   const a0 = Math.PI + ((local - 1) * (Math.PI / 2)) / 6;
   const a1 = Math.PI + (local * (Math.PI / 2)) / 6;
 
@@ -110,7 +110,7 @@ function JailCellExtras({ node }: { node: BoardNodeLayout }) {
   const rot = node.ownerColor ? (JAIL_ROTATION_DEG[node.ownerColor] ?? 0) : 0;
   return (
     <path
-      d={buildJailPath(hi, 87, 12)}
+      d={buildJailPath(hi, 60, 12)}
       transform={`rotate(${rot})`}
       fill="#fbf8f1"
       stroke="#1e1915"
@@ -239,7 +239,7 @@ export function BoardBaseLayer({
           >
             {node.kind === 'JAIL' ? (
               <path
-                d={buildJailPath(node.width / 2, 87, 20)}
+                d={buildJailPath(node.width / 2, 60, 20)}
                 transform={`rotate(${jailRot})`}
                 fill={getNodeFill(node)}
                 stroke={isRecommended ? '#b45309' : '#1e1915'}
@@ -486,7 +486,13 @@ export function TargetsOverlayLayer({
       {targets.map((target) => {
         const node = BOARD_LAYOUT[target.nodeId];
         const isHovered = hoveredTargetNodeId === target.nodeId;
-        const rx = node.kind === 'META' ? 22 : 9;
+        const wedgePath = getCornerWedgePath(node);
+        const rx = node.kind === 'META' ? 28 : 2;
+        const highlightFill = isHovered ? '#10b981' : '#f59e0b';
+        const highlightOpacity = isHovered ? 0.48 : 0.34;
+        const highlightStroke = isHovered ? '#047857' : '#b45309';
+        const highlightStrokeWidth = isHovered ? 3.5 : 2.6;
+
         return (
           <g
             key={target.nodeId}
@@ -497,48 +503,37 @@ export function TargetsOverlayLayer({
             role="button"
             tabIndex={0}
             aria-label={`Mover a ${formatCellLabel(node)} (${target.label})`}
-            transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg})`}
             onClick={(event) => {
               event.stopPropagation();
               onSelectTarget(target);
             }}
             onKeyDown={(event) => handleKeyDown(event, target)}
           >
-            <rect
-              className={isHovered ? undefined : styles.targetPulse}
-              x={-node.width / 2 - 2}
-              y={-node.height / 2 - 2}
-              width={node.width + 4}
-              height={node.height + 4}
-              rx={rx}
-              fill={isHovered ? '#10b981' : '#f59e0b'}
-              fillOpacity={isHovered ? 0.38 : 0.24}
-              stroke={isHovered ? '#047857' : '#b45309'}
-              strokeWidth={isHovered ? 3.5 : 2.6}
-            />
-            <rect
-              x={-16}
-              y={-11}
-              width={32}
-              height={22}
-              rx={11}
-              fill={isHovered ? '#047857' : '#1e1915'}
-              stroke="#ffffff"
-              strokeWidth={1.4}
-              transform={`rotate(${-node.angleDeg})`}
-            />
-            <text
-              x={0}
-              y={4}
-              textAnchor="middle"
-              fontSize="11"
-              fontWeight="900"
-              fill="#ffffff"
-              transform={`rotate(${-node.angleDeg})`}
-              pointerEvents="none"
-            >
-              {target.label}
-            </text>
+            {wedgePath ? (
+              <path
+                className={isHovered ? undefined : styles.targetPulse}
+                d={wedgePath}
+                fill={highlightFill}
+                fillOpacity={highlightOpacity}
+                stroke={highlightStroke}
+                strokeWidth={highlightStrokeWidth}
+                strokeLinejoin="round"
+              />
+            ) : (
+              <rect
+                className={isHovered ? undefined : styles.targetPulse}
+                x={-node.width / 2 - 2}
+                y={-node.height / 2 - 2}
+                width={node.width + 4}
+                height={node.height + 4}
+                rx={rx}
+                fill={highlightFill}
+                fillOpacity={highlightOpacity}
+                stroke={highlightStroke}
+                strokeWidth={highlightStrokeWidth}
+                transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg})`}
+              />
+            )}
           </g>
         );
       })}

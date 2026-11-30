@@ -10,7 +10,6 @@ import type {
 import styles from './BoardSvg.module.css';
 import {
   BoardBaseLayer,
-  BoardHudBanner,
   BoardTokenItem,
   TargetsOverlayLayer,
   TokenPieceVisual,
@@ -86,22 +85,6 @@ export function BoardSvg({
 
   return (
     <div className={styles.wrapper}>
-      <BoardHudBanner
-        stagedMove={board.stagedMove}
-        isLocalTurn={board.isLocalTurn}
-        jailSingleMoveDie={jailSingleMoveDie}
-        turnPhase={turnPhase}
-        onConfirmSingle={() => {
-          if (!board.stagedMove) {
-            return;
-          }
-          const { tokenId, toNodeId } = board.stagedMove;
-          board.resetInteraction();
-          onMoveTokens([{ token_id: tokenId, to_node_id: toNodeId }]);
-        }}
-        onCancel={board.resetInteraction}
-      />
-
       <div className={styles.boardFrame}>
         <svg
           className={styles.boardSvg}

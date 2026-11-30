@@ -130,8 +130,8 @@ describe('contracts/boardLayout (T034)', () => {
       const next =
         BOARD_LAYOUT[`TRACK_${String((i + 1) % 68).padStart(2, '0')}` as NodeId];
       const stepDist = distance(current, next);
-      expect(stepDist).toBeGreaterThanOrEqual(30);
-      expect(stepDist).toBeLessThanOrEqual(80);
+      expect(stepDist).toBeGreaterThanOrEqual(26);
+      expect(stepDist).toBeLessThanOrEqual(100);
     }
 
     const colors: PlayerColor[] = ['RED', 'YELLOW', 'BLUE', 'GREEN'];
@@ -190,7 +190,7 @@ describe('contracts/boardLayout (T034)', () => {
     for (let i = 0; i < BOARD_NODES.length; i += 1) {
       for (let j = i + 1; j < BOARD_NODES.length; j += 1) {
         const minGap = distance(BOARD_NODES[i], BOARD_NODES[j]);
-        expect(minGap).toBeGreaterThanOrEqual(32);
+        expect(minGap).toBeGreaterThanOrEqual(27);
       }
     }
   });
@@ -220,7 +220,7 @@ describe('contracts/boardLayout (T034)', () => {
     for (const pos of sharedTrack) {
       expect(Number.isFinite(pos.x)).toBe(true);
       expect(Number.isFinite(pos.y)).toBe(true);
-      expect(distance(pos, BOARD_LAYOUT.TRACK_00)).toBeLessThanOrEqual(20);
+      expect(distance(pos, BOARD_LAYOUT.TRACK_00)).toBeLessThanOrEqual(40);
     }
     expect(distance(sharedTrack[0], sharedTrack[1])).toBeGreaterThanOrEqual(10);
     expect(distance(sharedTrack[1], sharedTrack[2])).toBeGreaterThanOrEqual(10);

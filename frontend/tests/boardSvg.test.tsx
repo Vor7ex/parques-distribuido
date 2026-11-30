@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardSvg, type BoardSvgProps } from '../src/components/BoardSvg';
 import {
@@ -296,16 +296,14 @@ describe('components/BoardSvg (T035)', () => {
 
     fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
     fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
-
-    const confirmSingleBtn = screen.getByRole('button', {
-      name: /Confirmar solo este dado/i,
-    });
-    expect(confirmSingleBtn).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).toBe('true');
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(
-      screen.queryByRole('button', { name: /Confirmar solo este dado/i }),
-    ).not.toBeInTheDocument();
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).not.toBe('true');
 
     fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
     fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
@@ -321,14 +319,6 @@ describe('components/BoardSvg (T035)', () => {
     expect(onMoveTokens).toHaveBeenCalledWith([
       { token_id: 0, to_node_id: 'TRACK_03' },
       { token_id: 1, to_node_id: 'TRACK_15' },
-    ]);
-
-    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
-    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar solo este dado/i }));
-    expect(onMoveTokens).toHaveBeenCalledTimes(2);
-    expect(onMoveTokens).toHaveBeenLastCalledWith([
-      { token_id: 0, to_node_id: 'TRACK_03' },
     ]);
   });
 

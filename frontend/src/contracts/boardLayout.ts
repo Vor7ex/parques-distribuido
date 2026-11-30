@@ -35,7 +35,7 @@ const QUADRANT_COLORS: readonly PlayerColor[] = [
   'GREEN',
 ];
 
-const ARM_LATERAL_X = 74;
+const ARM_LATERAL_X = 92;
 const ARM_INBOUND_Y: readonly number[] = [216, 252, 288, 324, 360];
 const ARM_OUTBOUND_Y: readonly number[] = [360, 324, 288, 252];
 const HOME_LANE_Y: readonly number[] = [324, 288, 252, 216, 180, 144, 108];
@@ -43,7 +43,7 @@ const HOME_LANE_Y: readonly number[] = [324, 288, 252, 216, 180, 144, 108];
 function buildInwardCornerOffsets(): Point2D[] {
   const arcCx = 198;
   const arcCy = 198;
-  const rMid = 124;
+  const rMid = 106;
   const startAngle = Math.PI;
   const sweep = Math.PI / 2;
 
@@ -84,9 +84,9 @@ function rotateOffsetCcw90(dx: number, dy: number, quarterTurns: number): Point2
 function getArmCellSize(quarterTurns: number): { width: number; height: number; angleDeg: number } {
   const turns = ((quarterTurns % 4) + 4) % 4;
   if (turns === 1 || turns === 3) {
-    return { width: 36, height: 74, angleDeg: turns === 1 ? 0 : 180 };
+    return { width: 36, height: 92, angleDeg: turns === 1 ? 0 : 180 };
   }
-  return { width: 74, height: 36, angleDeg: 0 };
+  return { width: 92, height: 36, angleDeg: 0 };
 }
 
 function buildAllBoardNodes(): BoardNodeLayout[] {
@@ -123,7 +123,7 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
         y: pos.y,
         width: 31,
         height: 31,
-        angleDeg: 45 - q * 90,
+        angleDeg: 180 + (k - 0.5) * 15 - q * 90,
       });
     }
 
@@ -198,7 +198,7 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
       });
     }
 
-    const jailPos = rotateOffsetCcw90(244.5, 244.5, q);
+    const jailPos = rotateOffsetCcw90(258, 258, q);
     nodes.push({
       nodeId: `JAIL_${color}` as NodeId,
       kind: 'JAIL',
@@ -206,8 +206,8 @@ function buildAllBoardNodes(): BoardNodeLayout[] {
       ownerColor: color,
       x: jailPos.x,
       y: jailPos.y,
-      width: 267,
-      height: 267,
+      width: 240,
+      height: 240,
       angleDeg: 0,
     });
   }
@@ -252,12 +252,28 @@ export function getTokenPosition(
 
   const safeTotal = Math.max(1, totalInNode);
   const index = ((slotIndex % safeTotal) + safeTotal) % safeTotal;
-  const angle = (2 * Math.PI * index) / safeTotal - Math.PI / 4;
-  const radius = node.kind === 'META' ? 18 : Math.min(12, 7 + safeTotal);
 
+  if (node.kind === 'META') {
+    const angle = (2 * Math.PI * index) / safeTotal - Math.PI / 4;
+    return {
+      x: node.x + 18 * Math.cos(angle),
+      y: node.y + 18 * Math.sin(angle),
+    };
+  }
+
+  const step = 22;
+  const offset = (index - (safeTotal - 1) / 2) * step;
+
+  if (node.height > node.width) {
+    return { x: node.x, y: node.y + offset };
+  }
+  if (node.width > node.height) {
+    return { x: node.x + offset, y: node.y };
+  }
+  const rad = (node.angleDeg * Math.PI) / 180;
   return {
-    x: node.x + radius * Math.cos(angle),
-    y: node.y + radius * Math.sin(angle),
+    x: node.x + offset * Math.cos(rad),
+    y: node.y + offset * Math.sin(rad),
   };
 }
 
