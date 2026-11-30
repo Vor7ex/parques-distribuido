@@ -317,6 +317,21 @@ export function BoardSvg({
             })}
           </div>
         )}
+        {board.stagedMove && (
+          <div className={styles.stagedPill} role="status">
+            <span>
+              Primer dado (+{board.stagedMove.usedSteps}) aplicado · Mueve otra
+              ficha {board.stagedMove.remainingDie} casillas
+            </span>
+            <button
+              type="button"
+              className={`tactile-btn tactile-btn--secondary ${styles.stagedCancelBtn}`}
+              onClick={board.resetInteraction}
+            >
+              Cancelar
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

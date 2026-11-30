@@ -1543,7 +1543,10 @@ export function createMockEngine(
           moved_tokens: movedTokens,
           captures,
           tokens_snapshot: buildTokensSnapshot(),
-          notice_text: `${participant.displayName} movió su ficha.`,
+          notice_text:
+            captures.length > 0
+              ? `¡${participant.displayName} capturó ${captures.length} ficha(s) rival(es)!`
+              : `${participant.displayName} movió su ficha.`,
         },
       });
 
@@ -1686,7 +1689,10 @@ export function createMockEngine(
           ],
           captures,
           tokens_snapshot: buildTokensSnapshot(),
-          notice_text: `${participant.displayName} sacó una ficha y avanzó otra.`,
+          notice_text:
+            captures.length > 0
+              ? `¡${participant.displayName} capturó ${captures.length} ficha(s) rival(es)!`
+              : `${participant.displayName} sacó una ficha y avanzó otra.`,
         },
       });
       if (participant.tokens.every((t) => t.nodeId === 'META')) {

@@ -87,11 +87,15 @@ export function useBoardInteraction({
     );
 
   const resetInteraction = useCallback(() => {
+    suppressNextClickRef.current = false;
     setInteraction({ turnKey, selectedTokenId: null, stagedMove: null });
     setDragState(null);
   }, [turnKey]);
 
   const clearSelection = () => {
+    if (consumeSuppressedClick()) {
+      return;
+    }
     if (selectedTokenId !== null) {
       setInteraction({ turnKey, selectedTokenId: null, stagedMove });
     }
@@ -228,6 +232,7 @@ export function useBoardInteraction({
     event: ReactPointerEvent<SVGGElement>,
     token: TokenSnapshot,
   ) => {
+    suppressNextClickRef.current = false;
     if (turnPhase === 'WAIT_CROWN_CHOICE') {
       return;
     }

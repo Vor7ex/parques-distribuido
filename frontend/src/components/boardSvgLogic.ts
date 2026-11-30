@@ -1,7 +1,6 @@
 import {
   BOARD_LAYOUT,
   BOARD_VIEWBOX_SIZE,
-  findNearestNodeId,
   getTokenPosition,
   type BoardNodeLayout,
   type Point2D,
@@ -92,7 +91,6 @@ export const COLOR_PALETTES: Record<PlayerColor, ColorPalette> = {
 };
 
 export const DRAG_THRESHOLD_SVG_UNITS = 6;
-export const DROP_SNAP_RADIUS_SVG_UNITS = 42;
 
 export function buildTurnKey(
   activeParticipantId: string | null,
@@ -384,6 +382,49 @@ export function partitionBoardTokens(
   return { passiveTokens, activeTokens };
 }
 
+const DROP_EDGE_TOLERANCE_SVG_UNITS = 18;
+
+function distanceToTargetNode(point: Point2D, node: BoardNodeLayout): number {
+  const dx = point.x - node.x;
+  const dy = point.y - node.y;
+  const rad = (-node.angleDeg * Math.PI) / 180;
+  const localX = dx * Math.cos(rad) - dy * Math.sin(rad);
+  const localY = dx * Math.sin(rad) + dy * Math.cos(rad);
+  const halfW = node.width / 2;
+  const halfH = node.height / 2;
+  const clampedX = Math.max(-halfW, Math.min(halfW, localX));
+  const clampedY = Math.max(-halfH, Math.min(halfH, localY));
+  return Math.hypot(localX - clampedX, localY - clampedY);
+}
+
+export function findDropTargetNode(
+  point: Point2D,
+  validTargets: readonly TargetOption[],
+): TargetOption | null {
+  let bestTarget: TargetOption | null = null;
+  let bestEdgeDist = DROP_EDGE_TOLERANCE_SVG_UNITS;
+  let bestCenterDist = Number.POSITIVE_INFINITY;
+
+  for (const target of validTargets) {
+    const node = BOARD_LAYOUT[target.nodeId];
+    const edgeDist = distanceToTargetNode(point, node);
+    const centerDist = Math.hypot(point.x - node.x, point.y - node.y);
+    if (edgeDist > DROP_EDGE_TOLERANCE_SVG_UNITS) {
+      continue;
+    }
+    if (
+      edgeDist < bestEdgeDist - 1e-6 ||
+      (Math.abs(edgeDist - bestEdgeDist) <= 1e-6 && centerDist < bestCenterDist)
+    ) {
+      bestTarget = target;
+      bestEdgeDist = edgeDist;
+      bestCenterDist = centerDist;
+    }
+  }
+
+  return bestTarget;
+}
+
 export function advanceDragState(
   dragState: DragState,
   svg: SVGSVGElement,
@@ -400,15 +441,7 @@ export function advanceDragState(
   if (!moved) {
     return null;
   }
-  const candidateIds = dragState.validTargets.map((t) => t.nodeId);
-  const nearestId = findNearestNodeId(
-    point,
-    DROP_SNAP_RADIUS_SVG_UNITS,
-    candidateIds,
-  );
-  const hoveredTarget = nearestId
-    ? (dragState.validTargets.find((t) => t.nodeId === nearestId) ?? null)
-    : null;
+  const hoveredTarget = findDropTargetNode(point, dragState.validTargets);
   return {
     ...dragState,
     currentPoint: point,
@@ -424,16 +457,7 @@ export function resolveDropTarget(
   clientY: number,
 ): TargetOption | null {
   const point = clientPointToSvgPoint(svg, clientX, clientY);
-  const candidateIds = dragState.validTargets.map((t) => t.nodeId);
-  const nearestId = findNearestNodeId(
-    point,
-    DROP_SNAP_RADIUS_SVG_UNITS,
-    candidateIds,
-  );
-  if (!nearestId) {
-    return null;
-  }
-  return dragState.validTargets.find((t) => t.nodeId === nearestId) ?? null;
+  return findDropTargetNode(point, dragState.validTargets);
 }
 
 export function buildHomeSpineLine(color: PlayerColor): {

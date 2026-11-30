@@ -6,6 +6,7 @@ import type {
   DieValue,
   MatchFinishReason,
   MatchParticipantSummary,
+  NodeId,
   ParticipantInfo,
   PlayerColor,
   ServerToClientEnvelope,
@@ -14,11 +15,23 @@ import type {
   UnicastPayloadByEvent,
 } from '../contracts/events';
 import { buildClientEnvelope } from '../contracts/events';
-import { createMockEngine, type MockServerEngine } from '../services/mockServer';
+import {
+  createMockEngine,
+  type MockServerEngine,
+  type MockServerSnapshot,
+} from '../services/mockServer';
 import type { GameTransport } from '../services/wsClient';
 import styles from './BoardSandbox.module.css';
 
-type ScenarioMode = 'JAIL' | 'ON_TRACK' | 'INITIAL_ROLL';
+type ScenarioMode =
+  | 'JAIL'
+  | 'ON_TRACK'
+  | 'MIXED_JAIL'
+  | 'CAPTURE'
+  | 'HOME_META'
+  | 'THIRD_JAIL_FAIL'
+  | 'URGENT_TIMER'
+  | 'INITIAL_ROLL';
 
 const SANDBOX_PLAYERS_SPEC: ReadonlyArray<{
   username: string;
@@ -136,6 +149,117 @@ function extractSnapshotData(
   };
 }
 
+function setParticipantTokenPositions(
+  snapshot: MockServerSnapshot,
+  color: PlayerColor,
+  positions: Partial<Record<0 | 1 | 2 | 3, { nodeId: NodeId; steps: number }>>,
+): void {
+  const participant = snapshot.room.participants.find((p) => p.color === color);
+  if (!participant) {
+    return;
+  }
+  participant.tokens = participant.tokens.map((token) => {
+    const target = positions[token.tokenId];
+    return target
+      ? { ...token, nodeId: target.nodeId, stepsFromSalida: target.steps }
+      : token;
+  });
+}
+
+function placeTokensForScenario(
+  snapshot: MockServerSnapshot,
+  mode: ScenarioMode,
+): void {
+  if (mode === 'JAIL' || mode === 'THIRD_JAIL_FAIL' || mode === 'INITIAL_ROLL') {
+    return;
+  }
+
+  for (const participant of snapshot.room.participants) {
+    if (!participant.color) {
+      continue;
+    }
+    const salida = SALIDA_NODE[participant.color];
+    participant.tokens = participant.tokens.map((t) =>
+      t.tokenId === 0 || t.tokenId === 1
+        ? { ...t, nodeId: salida, stepsFromSalida: 0 }
+        : t,
+    );
+  }
+
+  if (mode === 'MIXED_JAIL') {
+    setParticipantTokenPositions(snapshot, 'RED', {
+      0: { nodeId: 'TRACK_04', steps: 4 },
+      1: { nodeId: 'TRACK_10', steps: 10 },
+    });
+    return;
+  }
+
+  if (mode === 'CAPTURE') {
+    setParticipantTokenPositions(snapshot, 'RED', {
+      0: { nodeId: 'TRACK_05', steps: 5 },
+      1: { nodeId: 'TRACK_10', steps: 10 },
+    });
+    setParticipantTokenPositions(snapshot, 'YELLOW', {
+      0: { nodeId: 'TRACK_09', steps: 60 },
+    });
+    setParticipantTokenPositions(snapshot, 'BLUE', {
+      0: { nodeId: 'TRACK_14', steps: 48 },
+    });
+    return;
+  }
+
+  if (mode === 'HOME_META') {
+    setParticipantTokenPositions(snapshot, 'RED', {
+      0: { nodeId: 'META', steps: 71 },
+      1: { nodeId: 'META', steps: 71 },
+      2: { nodeId: 'META', steps: 71 },
+      3: { nodeId: 'HOME_RED_3', steps: 67 },
+    });
+  }
+}
+
+function applyPostInitialSetup(
+  engine: MockServerEngine,
+  mode: ScenarioMode,
+  initialTurnEvents: ServerToClientEnvelope[],
+  rollQueue: Array<[DieValue, DieValue]>,
+): void {
+  const turnChanged = initialTurnEvents.find(
+    (ev): ev is Extract<ServerToClientEnvelope, { event: 'match.turn_changed' }> =>
+      ev.event === 'match.turn_changed',
+  );
+
+  if (mode === 'THIRD_JAIL_FAIL') {
+    const snapshot = engine.getSnapshot();
+    snapshot.room.jailAttemptsLeft = 1;
+    engine.restoreSnapshot(snapshot);
+    if (turnChanged) {
+      turnChanged.payload.jail_attempts_left = 1;
+    }
+    rollQueue.push([2, 5]);
+    return;
+  }
+
+  if (mode === 'URGENT_TIMER') {
+    const urgentDeadline = Date.now() + 12_000;
+    const snapshot = engine.getSnapshot();
+    snapshot.room.turnDeadlineMs = urgentDeadline;
+    engine.restoreSnapshot(snapshot);
+    if (turnChanged) {
+      turnChanged.payload.turn_deadline_ms = urgentDeadline;
+    }
+    return;
+  }
+
+  if (mode === 'MIXED_JAIL') {
+    rollQueue.push([3, 3]);
+  } else if (mode === 'CAPTURE') {
+    rollQueue.push([4, 5]);
+  } else if (mode === 'HOME_META') {
+    rollQueue.push([3, 1]);
+  }
+}
+
 function setupSandboxEngine(
   rollDice: () => [DieValue, DieValue],
   rollQueue: Array<[DieValue, DieValue]>,
@@ -222,21 +346,9 @@ function setupSandboxEngine(
     }
   }
 
-  if (mode === 'ON_TRACK') {
-    const snapshot = engine.getSnapshot();
-    for (const participant of snapshot.room.participants) {
-      if (!participant.color) {
-        continue;
-      }
-      const salida = SALIDA_NODE[participant.color];
-      participant.tokens = participant.tokens.map((t) =>
-        t.tokenId === 0 || t.tokenId === 1
-          ? { ...t, nodeId: salida, stepsFromSalida: 0 }
-          : t,
-      );
-    }
-    engine.restoreSnapshot(snapshot);
-  }
+  const preSnapshot = engine.getSnapshot();
+  placeTokensForScenario(preSnapshot, mode);
+  engine.restoreSnapshot(preSnapshot);
 
   if (mode !== 'INITIAL_ROLL') {
     captureTurnEvents = true;
@@ -250,6 +362,7 @@ function setupSandboxEngine(
         ),
       );
     }
+    applyPostInitialSetup(engine, mode, initialTurnEvents, rollQueue);
   }
 
   unsubscribe();
@@ -283,7 +396,19 @@ function buildVictorySummary(
   });
 }
 
+const SCENARIO_BUTTONS: ReadonlyArray<{ mode: ScenarioMode; label: string }> = [
+  { mode: 'JAIL', label: 'Partida desde cárcel' },
+  { mode: 'ON_TRACK', label: 'Partida con fichas en pista' },
+  { mode: 'MIXED_JAIL', label: 'Salida mixta (1-2 cárcel)' },
+  { mode: 'CAPTURE', label: 'Captura en pista' },
+  { mode: 'HOME_META', label: 'Pasillo y META' },
+  { mode: 'THIRD_JAIL_FAIL', label: '3er intento en cárcel' },
+  { mode: 'URGENT_TIMER', label: 'Reloj urgente (12s)' },
+  { mode: 'INITIAL_ROLL', label: 'Tirada inicial' },
+];
+
 export function BoardSandbox() {
+  const [activeScenario, setActiveScenario] = useState<ScenarioMode>('JAIL');
   const [controlAll, setControlAll] = useState(false);
   const [forcePairs, setForcePairs] = useState(false);
 
@@ -579,6 +704,7 @@ export function BoardSandbox() {
       rt.latestTokens = snap.tokens;
       rt.initialTurnWaitMs = null;
       rt.lastInitialWasTie = false;
+      setActiveScenario(mode);
 
       const now = Date.now();
       emitToUi({
@@ -782,33 +908,152 @@ export function BoardSandbox() {
     });
   };
 
+  const handleDisconnectRival = () => {
+    const rt = runtimeRef.current;
+    if (
+      !rt.engine ||
+      rt.turnPhase === null ||
+      rt.turnPhase === 'WAIT_INITIAL_ROLL'
+    ) {
+      return;
+    }
+
+    const humanId = rt.sessions[0]?.userId;
+    const snapshot = rt.engine.getSnapshot();
+    const target = [...snapshot.room.participants]
+      .reverse()
+      .find(
+        (p) => p.participantId !== humanId && p.connectionStatus === 'CONNECTED',
+      );
+    if (!target) {
+      return;
+    }
+
+    clearRivalTimer();
+    const now = Date.now();
+    const removedTokens = target.tokens.map((t) => ({
+      token_id: t.tokenId,
+      from_node_id: t.nodeId,
+    }));
+    const previousActiveId =
+      snapshot.room.turnOrder[snapshot.room.activeTurnIndex] ?? null;
+
+    target.connectionStatus = 'DISCONNECTED';
+    target.tokens = [];
+    snapshot.room.turnOrder = snapshot.room.turnOrder.filter(
+      (id) => id !== target.participantId,
+    );
+
+    const nextIndex =
+      snapshot.room.turnOrder.length === 0
+        ? 0
+        : previousActiveId && previousActiveId !== target.participantId
+          ? Math.max(0, snapshot.room.turnOrder.indexOf(previousActiveId))
+          : snapshot.room.activeTurnIndex % snapshot.room.turnOrder.length;
+    snapshot.room.activeTurnIndex = nextIndex;
+
+    const turnWasReset = previousActiveId === target.participantId;
+    if (turnWasReset) {
+      snapshot.room.turnPhase = 'WAIT_ROLL';
+      snapshot.room.pendingDice = null;
+      snapshot.room.consecutivePairs = 0;
+      snapshot.room.jailAttemptsLeft = 3;
+      snapshot.room.turnDeadlineMs = now + 60_000;
+    }
+
+    rt.engine.restoreSnapshot(snapshot);
+    rt.latestTokens = snapshot.room.participants.flatMap((p) =>
+      p.connectionStatus === 'CONNECTED' && p.color
+        ? p.tokens.map((t) => ({
+            participant_id: p.participantId,
+            token_id: t.tokenId,
+            color: t.color,
+            node_id: t.nodeId,
+            steps_from_salida: t.stepsFromSalida,
+          }))
+        : [],
+    );
+
+    const displayName =
+      rt.sessions.find((s) => s.userId === target.participantId)?.displayName ??
+      target.displayName;
+    emitToUi({
+      event: 'match.player_disconnected',
+      delivery: 'broadcast',
+      timestamp_ms: now,
+      room_id: 'global',
+      payload: {
+        disconnected_participant_id: target.participantId,
+        display_name: displayName,
+        removed_tokens: removedTokens,
+        new_host_user_id: snapshot.room.hostUserId ?? humanId ?? null,
+        remaining_active_count: snapshot.room.turnOrder.length,
+        notice_text: `${displayName} se desconectó; sus fichas fueron retiradas.`,
+      },
+    });
+
+    if (snapshot.room.turnOrder.length <= 1) {
+      handleSimulateVictory('DEFAULT_DISCONNECT');
+      return;
+    }
+
+    if (turnWasReset) {
+      const nextId = snapshot.room.turnOrder[nextIndex];
+      const nextParticipant = snapshot.room.participants.find(
+        (p) => p.participantId === nextId,
+      );
+      if (nextParticipant && nextParticipant.color) {
+        const nextName =
+          rt.sessions.find((s) => s.userId === nextParticipant.participantId)
+            ?.displayName ?? nextParticipant.displayName;
+        rt.activeParticipantId = nextParticipant.participantId;
+        rt.turnPhase = 'WAIT_ROLL';
+        rt.pendingRecommendation = null;
+        if (rt.controlAll) {
+          switchUiSession(nextParticipant.participantId);
+        }
+        emitToUi({
+          event: 'match.turn_changed',
+          delivery: 'broadcast',
+          timestamp_ms: now + 1,
+          room_id: 'global',
+          payload: {
+            active_participant_id: nextParticipant.participantId,
+            active_color: nextParticipant.color,
+            turn_phase: 'WAIT_ROLL',
+            turn_deadline_ms: snapshot.room.turnDeadlineMs,
+            jail_attempts_left: 3,
+            consecutive_pairs: 0,
+            reason: 'DISCONNECT',
+            notice_text: `Turno de ${nextName}.`,
+          },
+        });
+      }
+    }
+
+    scheduleRivalStep();
+  };
+
   return (
     <>
       <App transport={transport} />
       <aside className={styles.previewBar} aria-label="Vistas de prueba">
         <div className={`tactile-card ${styles.previewCard}`}>
           <span className={styles.previewLabel}>Probar flujo (?board=1):</span>
-          <button
-            type="button"
-            className={`tactile-btn tactile-btn--primary ${styles.previewBtn}`}
-            onClick={() => startScenario('JAIL')}
-          >
-            Partida desde cárcel
-          </button>
-          <button
-            type="button"
-            className={`tactile-btn tactile-btn--secondary ${styles.previewBtn}`}
-            onClick={() => startScenario('ON_TRACK')}
-          >
-            Partida con fichas en pista
-          </button>
-          <button
-            type="button"
-            className={`tactile-btn tactile-btn--secondary ${styles.previewBtn}`}
-            onClick={() => startScenario('INITIAL_ROLL')}
-          >
-            Tirada inicial
-          </button>
+          {SCENARIO_BUTTONS.map((scenario) => (
+            <button
+              key={scenario.mode}
+              type="button"
+              className={`tactile-btn ${
+                activeScenario === scenario.mode
+                  ? 'tactile-btn--primary'
+                  : 'tactile-btn--secondary'
+              } ${styles.previewBtn}`}
+              onClick={() => startScenario(scenario.mode)}
+            >
+              {scenario.label}
+            </button>
+          ))}
           <button
             type="button"
             aria-pressed={controlAll}
@@ -828,6 +1073,13 @@ export function BoardSandbox() {
             onClick={handleToggleForcePairs}
           >
             {forcePairs ? 'Forzar pares: ACTIVADO' : 'Forzar pares: desactivado'}
+          </button>
+          <button
+            type="button"
+            className={`tactile-btn tactile-btn--secondary ${styles.previewBtn}`}
+            onClick={handleDisconnectRival}
+          >
+            Desconectar rival
           </button>
           <button
             type="button"

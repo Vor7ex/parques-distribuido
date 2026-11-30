@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardSvg, type BoardSvgProps } from '../src/components/BoardSvg';
 import {
@@ -545,5 +545,60 @@ describe('components/BoardSvg (T035)', () => {
       globalThis.Image = OriginalImage;
       resetDicePreloadForTests();
     }
+  });
+
+  it('snaps drag drops onto outer edges of rectangular cells, shows staged pill, and keeps next token click responsive', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'TRACK_05', 5),
+      makeToken('p-red', 'RED', 1, 'TRACK_10', 10),
+    ];
+    const { container, svg, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [4, 5],
+    });
+
+    const token0 = container.querySelector('[data-token-key="p-red-0"]')!;
+    const startPos = BOARD_LAYOUT.TRACK_05;
+    // TRACK_09 es una celda de brazo de 36x92; +43 en Y queda fuera del antiguo radio 42 pero dentro de la celda
+    const outerTargetPos = {
+      x: BOARD_LAYOUT.TRACK_09.x,
+      y: BOARD_LAYOUT.TRACK_09.y + 43,
+    };
+
+    fireEvent.pointerDown(token0, {
+      clientX: startPos.x,
+      clientY: startPos.y,
+      pointerId: 3,
+    });
+    fireEvent.pointerMove(svg!, {
+      clientX: outerTargetPos.x,
+      clientY: outerTargetPos.y,
+      pointerId: 3,
+    });
+    expect(
+      container.querySelector('[data-drop-active="true"]')?.getAttribute('data-node-id'),
+    ).toBe('TRACK_09');
+
+    fireEvent.pointerUp(svg!, {
+      clientX: outerTargetPos.x,
+      clientY: outerTargetPos.y,
+      pointerId: 3,
+    });
+    // Simula el click posterior sobre el SVG tras soltar el arrastre
+    fireEvent.click(svg!);
+
+    expect(
+      screen.getByText(/primer dado \(\+4\) aplicado/i),
+    ).toBeInTheDocument();
+
+    // El siguiente click sobre otra ficha no debe ser suprimido
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    fireEvent.click(
+      container.querySelector('[data-valid-target="true"][data-node-id="TRACK_15"]')!,
+    );
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'TRACK_09' },
+      { token_id: 1, to_node_id: 'TRACK_15' },
+    ]);
   });
 });
