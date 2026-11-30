@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -233,5 +234,86 @@ def test_global_exception_handler_keeps_connection_open(
             ok_reply = json.loads(ws.recv(timeout=2.0))
             assert ok_reply["event"] == "auth.authenticated"
             assert ok_reply["request_id"] == "req-after-errors"
+    finally:
+        server.shutdown()
+
+
+def test_server_wiring_enforces_session_guard_end_to_end(tmp_path: Path) -> None:
+    """create_server wires SQLiteUserRepository, AuthService, RoomService, and US1 Session Guard."""
+    from src.server import create_server
+
+    config = ServerConfig(
+        host="127.0.0.1",
+        port=0,
+        db_path=tmp_path / "parques_e2e.db",
+    )
+    server = create_server(config, ping_interval=None, close_timeout=0.1)
+    server.start()
+    url = f"ws://127.0.0.1:{server.port}"
+    try:
+        with connect(url, open_timeout=2.0, close_timeout=0.2) as ws1, connect(
+            url, open_timeout=2.0, close_timeout=0.2
+        ) as ws2:
+            # Unauthenticated room.join rejected with unicast UNAUTHENTICATED
+            ws1.send(
+                json.dumps(
+                    {
+                        "event": "room.join",
+                        "request_id": "req-unauth",
+                        "session_token": "not-a-valid-token",
+                        "room_id": "global",
+                        "payload": {},
+                    }
+                )
+            )
+            err_msg = json.loads(ws1.recv(timeout=2.0))
+            assert err_msg["event"] == "server.error"
+            assert err_msg["delivery"] == "unicast"
+            assert err_msg["request_id"] == "req-unauth"
+            assert err_msg["payload"]["code"] == "UNAUTHENTICATED"
+
+            # Register + Login on ws1, then join room -> broadcast to ws1 and ws2
+            ws1.send(
+                json.dumps(
+                    {
+                        "event": "auth.register",
+                        "request_id": "req-reg",
+                        "payload": {"username": "Ana_01", "password": "secret123"},
+                    }
+                )
+            )
+            reg_msg = json.loads(ws1.recv(timeout=2.0))
+            assert reg_msg["event"] == "auth.registered"
+
+            ws1.send(
+                json.dumps(
+                    {
+                        "event": "auth.login",
+                        "request_id": "req-login",
+                        "payload": {"username": "Ana_01", "password": "secret123"},
+                    }
+                )
+            )
+            login_msg = json.loads(ws1.recv(timeout=2.0))
+            assert login_msg["event"] == "auth.authenticated"
+            token = login_msg["payload"]["session_token"]
+
+            ws1.send(
+                json.dumps(
+                    {
+                        "event": "room.join",
+                        "request_id": "req-join",
+                        "session_token": token,
+                        "room_id": "global",
+                        "payload": {},
+                    }
+                )
+            )
+            b1 = json.loads(ws1.recv(timeout=2.0))
+            b2 = json.loads(ws2.recv(timeout=2.0))
+            for msg in (b1, b2):
+                assert msg["event"] == "room.state_updated"
+                assert msg["delivery"] == "broadcast"
+                assert msg["payload"]["participants"][0]["display_name"] == "Ana_01"
     finally:
         server.shutdown()

@@ -11,7 +11,10 @@ from pathlib import Path
 
 from src.config import ServerConfig
 from src.network.client_thread import ClientThread, ConnectionRegistry
-from src.network.dispatcher import EventDispatcher
+from src.network.dispatcher import EventDispatcher, register_us1_handlers
+from src.repositories.sqlite_repo import SQLiteUserRepository
+from src.services.auth_service import AuthService
+from src.services.room_service import RoomService
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -138,6 +141,28 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def create_server(
+    config: ServerConfig,
+    *,
+    ping_interval: float | None = 20.0,
+    close_timeout: float = 1.0,
+) -> ParquesServer:
+    """Build a ParquesServer wired with persistent repositories, services, and Session Guard."""
+    user_repo = SQLiteUserRepository(config.db_path)
+    auth_service = AuthService(user_repo)
+    room_service = RoomService()
+    registry = ConnectionRegistry()
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    register_us1_handlers(dispatcher, auth_service, room_service)
+    return ParquesServer(
+        config=config,
+        dispatcher=dispatcher,
+        registry=registry,
+        ping_interval=ping_interval,
+        close_timeout=close_timeout,
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     """CLI entrypoint for launching ParquesServer."""
     logging.basicConfig(
@@ -153,9 +178,7 @@ def main(argv: list[str] | None = None) -> None:
         turn_timeout_seconds=defaults.turn_timeout_seconds,
         berkeley_timeout_ms=defaults.berkeley_timeout_ms,
     )
-    registry = ConnectionRegistry()
-    dispatcher = EventDispatcher(registry)
-    server = ParquesServer(config=config, dispatcher=dispatcher, registry=registry)
+    server = create_server(config)
     server.serve_forever()
 
 

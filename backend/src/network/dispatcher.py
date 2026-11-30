@@ -1,9 +1,10 @@
-"""Event schema validation, unicast/broadcast routing, and Global Exception Handler (T012)."""
+"""Event schema validation, Session Guard, unicast/broadcast routing, and Global Exception Handler (T012, T022)."""
 
 from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -17,6 +18,7 @@ from src.domain.exceptions import DomainError
 from src.network.client_thread import ConnectionRegistry
 
 if TYPE_CHECKING:
+    from src.domain.entities import ClientSession
     from src.services.auth_service import AuthService
     from src.services.room_service import RoomService
 
@@ -30,13 +32,19 @@ _DEFAULT_SCHEMA_PATH = (
     / "events.schema.json"
 )
 
+_PUBLIC_EVENTS = frozenset({"auth.register", "auth.login"})
+
 EventHandler = Callable[[str, dict[str, Any], "EventDispatcher"], None]
 DisconnectHandler = Callable[[str], None]
 
 
 def _load_envelope_validators(
     schema_path: Path,
-) -> tuple[jsonschema.Draft202012Validator, jsonschema.Draft202012Validator]:
+) -> tuple[
+    jsonschema.Draft202012Validator,
+    jsonschema.Draft202012Validator,
+    frozenset[str],
+]:
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     incoming_schema = {
         "$schema": schema["$schema"],
@@ -48,35 +56,60 @@ def _load_envelope_validators(
         "$defs": schema["$defs"],
         "$ref": "#/$defs/ServerToClientEnvelope",
     }
+    valid_client_events = frozenset(
+        schema["$defs"]["ClientToServerEnvelope"]["properties"]["event"]["enum"]
+    )
     return (
         jsonschema.Draft202012Validator(incoming_schema),
         jsonschema.Draft202012Validator(outgoing_schema),
+        valid_client_events,
     )
 
 
 class EventDispatcher:
-    """Central event router enforcing schema contracts and centralized error handling."""
+    """Central event router enforcing Session Guard, schema contracts, and error handling."""
 
     def __init__(
         self,
         registry: ConnectionRegistry,
         *,
+        auth_service: AuthService | None = None,
         schema_path: Path | None = None,
         validate_outgoing: bool = True,
     ) -> None:
         self._registry = registry
+        self._auth_service = auth_service
         self._lock = RLock()
-        self._handlers: dict[str, EventHandler] = {}
+        self._local = threading.local()
+        self._handlers: dict[str, tuple[EventHandler, bool]] = {}
         self._disconnect_handlers: list[DisconnectHandler] = []
         self._validate_outgoing = validate_outgoing
-        self._incoming_validator, self._outgoing_validator = (
-            _load_envelope_validators(schema_path or _DEFAULT_SCHEMA_PATH)
-        )
+        (
+            self._incoming_validator,
+            self._outgoing_validator,
+            self._valid_client_events,
+        ) = _load_envelope_validators(schema_path or _DEFAULT_SCHEMA_PATH)
 
-    def register_handler(self, event_name: str, handler: EventHandler) -> None:
-        """Associate an incoming event name with its handler callback."""
+    def set_auth_service(self, auth_service: AuthService) -> None:
+        """Attach or update the AuthService used by the centralized Session Guard."""
         with self._lock:
-            self._handlers[event_name] = handler
+            self._auth_service = auth_service
+
+    @property
+    def current_session(self) -> ClientSession | None:
+        """Return the active ClientSession validated for the current thread's dispatch."""
+        return getattr(self._local, "session", None)
+
+    def register_handler(
+        self,
+        event_name: str,
+        handler: EventHandler,
+        *,
+        requires_auth: bool = True,
+    ) -> None:
+        """Associate an incoming event name with its handler and auth requirement."""
+        with self._lock:
+            self._handlers[event_name] = (handler, requires_auth)
 
     def register_disconnect_handler(self, handler: DisconnectHandler) -> None:
         """Register a listener notified whenever a client socket disconnects."""
@@ -181,24 +214,48 @@ class EventDispatcher:
         )
 
     def dispatch(self, socket_id: str, envelope: dict[str, Any]) -> None:
-        """Validate, route, and protect every incoming event with Global Exception Handler."""
+        """Enforce Session Guard, validate schema, route, and protect with Global Exception Handler."""
         raw_req_id = envelope.get("request_id") if isinstance(envelope, dict) else None
         request_id = raw_req_id if isinstance(raw_req_id, str) else None
         raw_event = envelope.get("event") if isinstance(envelope, dict) else None
         event_name = raw_event if isinstance(raw_event, str) else None
 
         try:
+            if not isinstance(envelope, dict) or event_name not in self._valid_client_events:
+                self.validate_incoming(envelope)
+
+            with self._lock:
+                entry = self._handlers.get(event_name) if event_name is not None else None
+                auth_service = self._auth_service
+
+            handler = entry[0] if entry is not None else None
+            requires_auth = (
+                entry[1]
+                if entry is not None
+                else (event_name not in _PUBLIC_EVENTS)
+            )
+
+            session: ClientSession | None = None
+            if auth_service is not None and requires_auth:
+                session = auth_service.validate_session(
+                    envelope.get("session_token"),
+                    socket_id=socket_id,
+                )
+
             self.validate_incoming(envelope)
             validated_event: str = envelope["event"]
-            with self._lock:
-                handler = self._handlers.get(validated_event)
             if handler is None:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
                     f"No handler registered for event '{validated_event}'.",
                     related_event=validated_event,
                 )
-            handler(socket_id, envelope, self)
+
+            self._local.session = session
+            try:
+                handler(socket_id, envelope, self)
+            finally:
+                self._local.session = None
         except DomainError as exc:
             self.send_error(
                 socket_id,
@@ -236,12 +293,23 @@ class EventDispatcher:
             )
 
 
+def _require_current_session(disp: EventDispatcher) -> ClientSession:
+    session = disp.current_session
+    if session is None:
+        raise DomainError(
+            ErrorCode.UNAUTHENTICATED,
+            "Authentication required.",
+        )
+    return session
+
+
 def register_us1_handlers(
     dispatcher: EventDispatcher,
     auth_service: AuthService,
     room_service: RoomService,
 ) -> None:
     """Bind US1 authentication and global waiting-room events onto EventDispatcher (T022)."""
+    dispatcher.set_auth_service(auth_service)
 
     def _broadcast_room_state(
         disp: EventDispatcher, request_id: str | None = None
@@ -300,29 +368,23 @@ def register_us1_handlers(
             _broadcast_room_state(disp, request_id=request_id)
 
     def handle_room_join(
-        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
     ) -> None:
-        session = auth_service.validate_session(
-            envelope.get("session_token"), socket_id=socket_id
-        )
+        session = _require_current_session(disp)
         room_service.join_room(session.user_id, session.username)
         _broadcast_room_state(disp, request_id=envelope.get("request_id"))
 
     def handle_room_leave(
-        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
     ) -> None:
-        session = auth_service.validate_session(
-            envelope.get("session_token"), socket_id=socket_id
-        )
+        session = _require_current_session(disp)
         room_service.leave_room(session.user_id)
         _broadcast_room_state(disp, request_id=envelope.get("request_id"))
 
     def handle_room_select_color(
-        socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
+        _socket_id: str, envelope: dict[str, Any], disp: EventDispatcher
     ) -> None:
-        session = auth_service.validate_session(
-            envelope.get("session_token"), socket_id=socket_id
-        )
+        session = _require_current_session(disp)
         room_service.select_color(session.user_id, envelope["payload"]["color"])
         _broadcast_room_state(disp, request_id=envelope.get("request_id"))
 
@@ -333,8 +395,8 @@ def register_us1_handlers(
         ):
             _broadcast_room_state(dispatcher)
 
-    dispatcher.register_handler("auth.register", handle_register)
-    dispatcher.register_handler("auth.login", handle_login)
+    dispatcher.register_handler("auth.register", handle_register, requires_auth=False)
+    dispatcher.register_handler("auth.login", handle_login, requires_auth=False)
     dispatcher.register_handler("auth.logout", handle_logout)
     dispatcher.register_handler("room.join", handle_room_join)
     dispatcher.register_handler("room.leave", handle_room_leave)

@@ -430,3 +430,205 @@ def test_us1_dispatcher_routes_unicast_responses_and_room_broadcast() -> None:
     assert ch2.sent[-1]["delivery"] == "broadcast"
     assert ch2.sent[-1]["payload"]["participants"] == []
     assert ch2.sent[-1]["payload"]["host_user_id"] is None
+
+
+def test_session_guard_rejects_missing_invalid_and_mismatched_socket_tokens() -> None:
+    """Centralized Session Guard enforces active session & socket_id match for protected events."""
+    from src.network.dispatcher import register_us1_handlers
+
+    registry = ConnectionRegistry()
+    ch1 = _RecordingChannel()
+    ch2 = _RecordingChannel()
+    registry.register("sock-1", ch1)
+    registry.register("sock-2", ch2)
+
+    auth_service = _make_auth_service()
+    room_service = _make_room_service()
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    register_us1_handlers(dispatcher, auth_service, room_service)
+
+    protected_calls: list[str] = []
+
+    def handle_roll_dice(
+        socket_id: str, _envelope: dict[str, Any], _disp: EventDispatcher
+    ) -> None:
+        protected_calls.append(socket_id)
+
+    dispatcher.register_handler("match.roll_dice", handle_roll_dice)
+
+    # 1. Public events (auth.register, auth.login) succeed without session_token
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "auth.register",
+            "request_id": "req-pub-reg",
+            "payload": {"username": "Ana_01", "password": "secret123"},
+        },
+    )
+    assert ch1.sent[-1]["event"] == "auth.registered"
+
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "auth.login",
+            "request_id": "req-pub-log",
+            "payload": {"username": "Ana_01", "password": "secret123"},
+        },
+    )
+    assert ch1.sent[-1]["event"] == "auth.authenticated"
+    tok1 = ch1.sent[-1]["payload"]["session_token"]
+
+    # 2. Protected events fail with unicast UNAUTHENTICATED when token is missing/empty/invalid
+    protected_templates: list[dict[str, Any]] = [
+        {"event": "room.join", "room_id": "global", "payload": {}},
+        {"event": "auth.logout", "payload": {}},
+        {
+            "event": "time.sync_client_time",
+            "room_id": "global",
+            "payload": {"sync_id": "s1", "client_time_ms": 1_795_980_000_050},
+        },
+        {"event": "stats.query", "payload": {}},
+        {"event": "match.roll_dice", "room_id": "global", "payload": {}},
+    ]
+
+    for template in protected_templates:
+        event_name = template["event"]
+        variants: list[tuple[str, dict[str, Any]]] = [
+            (f"req-no-tok-{event_name}", {**template}),
+            (f"req-null-tok-{event_name}", {**template, "session_token": None}),
+            (f"req-empty-tok-{event_name}", {**template, "session_token": ""}),
+            (f"req-bad-tok-{event_name}", {**template, "session_token": "bogus_token"}),
+        ]
+        for req_id, env in variants:
+            dispatcher.dispatch("sock-2", {"request_id": req_id, **env})
+            err = ch2.sent[-1]
+            assert err["event"] == "server.error"
+            assert err["delivery"] == "unicast"
+            assert err["request_id"] == req_id
+            assert err["payload"]["code"] == "UNAUTHENTICATED"
+            assert err["payload"]["related_event"] == event_name
+
+    assert protected_calls == []
+    assert room_service.room.participants == []
+
+    # 3. Valid token belonging to sock-1 is rejected when replayed from sock-2 across protected events
+    ch1_count = len(ch1.sent)
+    for idx, template in enumerate(protected_templates):
+        req_id = f"req-hijack-{idx}"
+        dispatcher.dispatch(
+            "sock-2",
+            {"request_id": req_id, "session_token": tok1, **template},
+        )
+        assert ch2.sent[-1]["event"] == "server.error"
+        assert ch2.sent[-1]["delivery"] == "unicast"
+        assert ch2.sent[-1]["request_id"] == req_id
+        assert ch2.sent[-1]["payload"]["code"] == "UNAUTHENTICATED"
+        assert ch2.sent[-1]["payload"]["related_event"] == template["event"]
+    assert len(ch1.sent) == ch1_count
+    assert protected_calls == []
+    assert room_service.room.participants == []
+
+    # 4. Positive case: sock-1 with its own valid tok1 CAN invoke match.roll_dice
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "match.roll_dice",
+            "request_id": "req-ok-roll",
+            "session_token": tok1,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+    assert protected_calls == ["sock-1"]
+
+    # 5. After auth.logout, reusing tok1 on sock-1 is rejected with UNAUTHENTICATED across all protected events
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "auth.logout",
+            "request_id": "req-logout-1",
+            "session_token": tok1,
+            "payload": {},
+        },
+    )
+    assert ch1.sent[-1]["event"] == "auth.logged_out"
+    assert ch1.sent[-1]["delivery"] == "unicast"
+
+    for idx, template in enumerate(protected_templates):
+        req_id = f"req-revoked-{idx}"
+        dispatcher.dispatch(
+            "sock-1",
+            {"request_id": req_id, "session_token": tok1, **template},
+        )
+        err = ch1.sent[-1]
+        assert err["event"] == "server.error"
+        assert err["delivery"] == "unicast"
+        assert err["request_id"] == req_id
+        assert err["payload"]["code"] == "UNAUTHENTICATED"
+        assert err["payload"]["related_event"] == template["event"]
+
+    assert protected_calls == ["sock-1"]
+
+
+def test_session_guard_avoids_redundant_validate_session_in_room_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Room handlers consume guard-validated session without calling validate_session again."""
+    from src.network.dispatcher import register_us1_handlers
+
+    registry = ConnectionRegistry()
+    ch1 = _RecordingChannel()
+    registry.register("sock-1", ch1)
+
+    auth_service = _make_auth_service()
+    room_service = _make_room_service()
+    dispatcher = EventDispatcher(registry, auth_service=auth_service)
+    register_us1_handlers(dispatcher, auth_service, room_service)
+
+    auth_service.register("Ana_01", "secret123")
+    session = auth_service.login("Ana_01", "secret123", socket_id="sock-1")
+
+    validate_calls = 0
+    original_validate = auth_service.validate_session
+
+    def spy_validate(
+        session_token: str | None, *, socket_id: str | None = None
+    ):
+        nonlocal validate_calls
+        validate_calls += 1
+        return original_validate(session_token, socket_id=socket_id)
+
+    monkeypatch.setattr(auth_service, "validate_session", spy_validate)
+
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "room.join",
+            "request_id": "r1",
+            "session_token": session.session_token,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "room.select_color",
+            "request_id": "r2",
+            "session_token": session.session_token,
+            "room_id": "global",
+            "payload": {"color": "RED"},
+        },
+    )
+    dispatcher.dispatch(
+        "sock-1",
+        {
+            "event": "room.leave",
+            "request_id": "r3",
+            "session_token": session.session_token,
+            "room_id": "global",
+            "payload": {},
+        },
+    )
+
+    assert validate_calls == 3

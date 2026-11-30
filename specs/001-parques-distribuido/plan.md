@@ -88,12 +88,12 @@ backend/
 ├── requirements-dev.txt
 ├── src/
 │   ├── __init__.py
-│   ├── server.py                  # Punto de entrada CLI y bucle accept() con hilos
+│   ├── server.py                  # Composition Root (create_server), punto de entrada CLI y bucle accept() con hilos
 │   ├── config.py                  # Host, puerto, ruta BD, timeout 60s
 │   ├── network/
 │   │   ├── websocket_framing.py   # Canal JSON sobre socket TCP vía ServerConnection (RFC 6455)
 │   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock para caídas de red
-│   │   └── dispatcher.py          # Global Exception Handler (try/except DomainError/schema/Exception -> server.error unicast) y enrutamiento broadcast
+│   │   └── dispatcher.py          # Session Guard centralizado (requires_auth=True, current_session), Global Exception Handler y enrutamiento unicast/broadcast
 │   ├── domain/
 │   │   ├── enums.py               # PlayerColor, RoomStatus, TurnPhase, NodeType, ErrorCode
 │   │   ├── exceptions.py          # DomainError(code: ErrorCode, message: str) para invariantes y reglas de negocio
@@ -165,6 +165,13 @@ docs/
 ```
 
 **Structure Decision**: Aplicación web desacoplada en dos proyectos hermanos (`backend/` en Python puro con hilos/sockets y `frontend/` en React + TypeScript) conectados mediante el contrato formal en [contracts/events-protocol.md](contracts/events-protocol.md), permitiendo desarrollo paralelo desde el primer día más `docs/` para cumplir las entregas académicas de arquitectura y trazabilidad IA.
+
+### Convención de Enrutamiento, Session Guard y Composition Root (Backend)
+
+Todo nuevo grupo de eventos en `backend/src/` DEBE seguir esta convención para mantener seguridad uniforme y cero duplicación:
+1. **Session Guard centralizado (`dispatcher.py`)**: `EventDispatcher.register_handler(..., requires_auth=True)` exige sesión activa y coincidencia de `socket_id` por defecto (solo `auth.register` y `auth.login` usan `requires_auth=False`). Los handlers protegidos NO deben repetir llamadas manuales a `auth_service.validate_session(...)`; consumen la sesión ya validada mediante `disp.current_session`.
+2. **Funciones de enlace (`register_*_handlers`)**: cada bloque funcional expone una función `register_<modulo>_handlers(dispatcher, ...)` que adapta sobres JSON hacia la capa `services/` y decide `send_unicast` vs `send_broadcast`.
+3. **Composition Root único (`backend/src/server.py`)**: toda instancia de servicio/repositorio y toda llamada `register_*_handlers(...)` se ensambla explícitamente dentro de `create_server(config)` (reutilizada por `main()` y pruebas E2E).
 
 ## Complexity Tracking
 
