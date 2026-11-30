@@ -2,6 +2,7 @@ import type {
   DieValue,
   MatchFinishReason,
   MatchParticipantSummary,
+  MovedTokenRecord,
   ParticipantInfo,
   PlayerColor,
   RoomStatus,
@@ -31,6 +32,20 @@ export interface InitialRollRecord {
   round: number;
 }
 
+export interface InitialRollBannerState {
+  seq: number;
+  kind: 'TIE' | 'WINNER';
+  text: string;
+}
+
+export interface LastDiceRollState {
+  seq: number;
+  participantId: string;
+  color: PlayerColor | null;
+  dice: [DieValue, DieValue];
+  noticeText: string;
+}
+
 export interface MatchFinishedState {
   winnerParticipantId: string;
   winnerName: string;
@@ -50,7 +65,10 @@ export interface MatchViewState {
   jailAttemptsLeft: number;
   consecutivePairs: number;
   pendingDice: [DieValue, DieValue] | null;
+  lastDiceRoll: LastDiceRollState | null;
+  lastMovedTokens: MovedTokenRecord[];
   initialRolls: Record<string, InitialRollRecord>;
+  initialRollBanner: InitialRollBannerState | null;
   pendingInitialIds: string[];
   tokens: TokenSnapshot[];
   finished: MatchFinishedState | null;
@@ -102,7 +120,10 @@ const INITIAL_MATCH_STATE: MatchViewState = {
   jailAttemptsLeft: 3,
   consecutivePairs: 0,
   pendingDice: null,
+  lastDiceRoll: null,
+  lastMovedTokens: [],
   initialRolls: {},
+  initialRollBanner: null,
   pendingInitialIds: [],
   tokens: [],
   finished: null,
@@ -121,6 +142,24 @@ export const initialGameState: GameState = {
   lastError: null,
   clockOffsetMs: 0,
 };
+
+function buildLastDiceRoll(
+  state: GameState,
+  participantId: string,
+  dice: [DieValue, DieValue],
+  noticeText: string,
+): LastDiceRollState {
+  const roller = state.room.participants.find(
+    (p) => p.participant_id === participantId,
+  );
+  return {
+    seq: (state.match.lastDiceRoll?.seq ?? 0) + 1,
+    participantId,
+    color: roller?.color ?? state.match.activeColor,
+    dice,
+    noticeText,
+  };
+}
 
 function appendNotice(
   notices: NoticeEntry[],
@@ -240,6 +279,13 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       };
 
     case 'match.initial_roll_result': {
+      const lastDiceRoll = buildLastDiceRoll(
+        state,
+        envelope.payload.participant_id,
+        envelope.payload.dice,
+        '',
+      );
+      const nextBannerSeq = (state.match.initialRollBanner?.seq ?? 0) + 1;
       const roundResetForTie =
         envelope.payload.pending_participants.includes(
           envelope.payload.participant_id,
@@ -249,8 +295,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           ...state,
           match: {
             ...state.match,
+            lastDiceRoll,
             initialRolls: {},
             pendingInitialIds: envelope.payload.pending_participants,
+            initialRollBanner: {
+              seq: nextBannerSeq,
+              kind: 'TIE',
+              text: `¡Empate con ${envelope.payload.total}! Se repite la tirada inicial para desempatar.`,
+            },
           },
         };
       }
@@ -261,10 +313,26 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         )
           ? {}
           : state.match.initialRolls;
+      const winnerId = envelope.payload.winner_participant_id;
+      const winnerParticipant = winnerId
+        ? state.room.participants.find((p) => p.participant_id === winnerId)
+        : undefined;
+      const winnerName =
+        winnerParticipant?.display_name ?? envelope.payload.display_name;
+      const initialRollBanner: InitialRollBannerState | null = winnerId
+        ? {
+            seq: nextBannerSeq,
+            kind: 'WINNER',
+            text: `¡${winnerName} sacó el mayor puntaje y empieza la partida!`,
+          }
+        : envelope.payload.tie_break_round > 0
+          ? state.match.initialRollBanner
+          : null;
       return {
         ...state,
         match: {
           ...state.match,
+          lastDiceRoll,
           initialRolls: {
             ...baseRolls,
             [envelope.payload.participant_id]: {
@@ -274,6 +342,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
             },
           },
           pendingInitialIds: envelope.payload.pending_participants,
+          initialRollBanner,
         },
       };
     }
@@ -291,6 +360,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           jailAttemptsLeft: envelope.payload.jail_attempts_left,
           consecutivePairs: envelope.payload.consecutive_pairs,
           pendingDice: null,
+          lastMovedTokens:
+            envelope.payload.reason === 'NORMAL' ||
+            envelope.payload.reason === 'PAIRS_RETAIN'
+              ? state.match.lastMovedTokens
+              : [],
         },
         notices: appendNotice(
           state.notices,
@@ -305,6 +379,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         match: {
           ...state.match,
           pendingDice: envelope.payload.dice,
+          lastMovedTokens: [],
+          initialRollBanner: null,
+          lastDiceRoll: buildLastDiceRoll(
+            state,
+            envelope.payload.participant_id,
+            envelope.payload.dice,
+            envelope.payload.notice_text,
+          ),
           consecutivePairs: envelope.payload.consecutive_pairs,
           jailAttemptsLeft: envelope.payload.jail_attempts_left,
           turnPhase: envelope.payload.turn_phase,
@@ -328,6 +410,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         match: {
           ...state.match,
           tokens: envelope.payload.tokens_snapshot,
+          lastMovedTokens: envelope.payload.moved_tokens,
+          lastDiceRoll:
+            envelope.payload.action_kind === 'JAIL_EXIT_ALL'
+              ? state.match.lastDiceRoll
+              : null,
         },
         notices: appendNotice(
           state.notices,
@@ -374,6 +461,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         match: {
           ...state.match,
           pendingDice: null,
+          lastDiceRoll: null,
+          lastMovedTokens: [],
+          initialRollBanner: null,
           finished: {
             winnerParticipantId: envelope.payload.winner_participant_id,
             winnerName: envelope.payload.winner_name,

@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import rollingDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/dice_roll_numbers.png';
-import whiteDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/PixelDice_White.png';
+import { useEffect, useState } from 'react';
 import { BOARD_VIEWBOX_SIZE } from '../contracts/boardLayout';
 import type {
   DieValue,
+  MovedTokenRecord,
   MoveIntent,
+  NodeId,
   PlayerColor,
   TokenId,
   TokenSnapshot,
@@ -12,8 +12,16 @@ import type {
 } from '../contracts/events';
 import styles from './BoardSvg.module.css';
 import {
+  preloadDiceSprites,
+  rollingDiceSprite,
+  whiteDiceSprite,
+} from './diceAssets';
+import {
   BoardBaseLayer,
   BoardTokenItem,
+  JailExitOverlayLayer,
+  LastMoveCellsOverlay,
+  RecommendedCellsOverlay,
   TargetsOverlayLayer,
   TokenPieceVisual,
 } from './BoardSvgLayers';
@@ -31,10 +39,13 @@ export interface BoardSvgProps {
   turnPhase: TurnPhase | null;
   pendingDice: readonly [DieValue, DieValue] | null;
   recommendedMoves?: readonly MoveIntent[];
+  lastMovedTokens?: readonly MovedTokenRecord[];
   jailSingleMoveDie?: DieValue | null;
   diceOverlay?: readonly [DieValue, DieValue] | null;
+  diceOverlayColor?: PlayerColor | null;
   isDiceRolling?: boolean;
   onMoveTokens: (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => void;
+  onJailExitAll?: () => void;
   onJailSingleMove?: (move: MoveIntent) => void;
   onCrownToken?: (tokenId: TokenId) => void;
 }
@@ -76,13 +87,20 @@ export function BoardSvg({
   turnPhase,
   pendingDice,
   recommendedMoves,
+  lastMovedTokens = [],
   jailSingleMoveDie = null,
   diceOverlay = null,
+  diceOverlayColor,
   isDiceRolling = false,
   onMoveTokens,
+  onJailExitAll,
   onJailSingleMove,
   onCrownToken,
 }: BoardSvgProps) {
+  useEffect(() => {
+    preloadDiceSprites();
+  }, []);
+
   const board = useBoardInteraction({
     tokens,
     localParticipantId,
@@ -92,12 +110,61 @@ export function BoardSvg({
     recommendedMoves,
     jailSingleMoveDie,
     onMoveTokens,
+    onJailExitAll,
     onJailSingleMove,
     onCrownToken,
   });
 
+  const lastMoveFromIds = new Set<NodeId>(
+    lastMovedTokens.map((m) => m.from_node_id),
+  );
+  const lastMoveToIds = new Set<NodeId>(
+    lastMovedTokens.map((m) => m.to_node_id),
+  );
+  const lastMovedTokenKeys = new Set<string>(
+    lastMovedTokens.map((m) => `${m.participant_id}-${m.token_id}`),
+  );
+
+  const getActivePriority = (entry: TokenRenderEntry): number => {
+    const { token } = entry;
+    const isOwn = token.participant_id === localParticipantId;
+    if (isOwn && board.selectedTokenId === token.token_id) {
+      return 3;
+    }
+    if (isOwn && board.stagedMove?.tokenId === token.token_id) {
+      return 2;
+    }
+    if (
+      board.isLocalTurn &&
+      isOwn &&
+      board.recommendedTokenIds.has(token.token_id)
+    ) {
+      return 1;
+    }
+    return 0;
+  };
+
+  const orderedPassiveTokens = [...board.passiveTokens].sort((a, b) => {
+    const aMoved = lastMovedTokenKeys.has(
+      `${a.token.participant_id}-${a.token.token_id}`,
+    )
+      ? 1
+      : 0;
+    const bMoved = lastMovedTokenKeys.has(
+      `${b.token.participant_id}-${b.token.token_id}`,
+    )
+      ? 1
+      : 0;
+    return aMoved - bMoved;
+  });
+
+  const orderedActiveTokens = [...board.activeTokens].sort(
+    (a, b) => getActivePriority(a) - getActivePriority(b),
+  );
+
   const renderEntry = (entry: TokenRenderEntry) => {
     const { token } = entry;
+    const tokenKey = `${token.participant_id}-${token.token_id}`;
     const isOwn = token.participant_id === localParticipantId;
     const isDraggingThis =
       board.dragState?.moved === true &&
@@ -105,7 +172,7 @@ export function BoardSvg({
       board.dragState.token.token_id === token.token_id;
     return (
       <BoardTokenItem
-        key={`${token.participant_id}-${token.token_id}`}
+        key={tokenKey}
         entry={entry}
         turnPhase={turnPhase}
         isSelected={isOwn && board.selectedTokenId === token.token_id}
@@ -114,6 +181,7 @@ export function BoardSvg({
           isOwn &&
           board.recommendedTokenIds.has(token.token_id)
         }
+        isLastMoved={lastMovedTokenKeys.has(tokenKey)}
         isStaged={isOwn && board.stagedMove?.tokenId === token.token_id}
         isDraggingThis={isDraggingThis}
         onPointerDown={board.handleTokenPointerDown}
@@ -124,11 +192,28 @@ export function BoardSvg({
   };
 
   const { diceDismissed, dicePositions } = useBoardDiceState(
-    activeColor,
+    diceOverlayColor !== undefined ? diceOverlayColor : activeColor,
     isDiceRolling,
     board.selectedTokenId,
     [...board.passiveTokens, ...board.activeTokens].map((entry) => entry.pos),
   );
+
+  const hasJailedLocalTokens =
+    localParticipantId !== null &&
+    tokens.some(
+      (t) => t.participant_id === localParticipantId && t.steps_from_salida < 0,
+    );
+  const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
+  const jailExitNodeId: NodeId | null =
+    board.isLocalTurn &&
+    turnPhase === 'WAIT_ACTION' &&
+    isPair &&
+    hasJailedLocalTokens &&
+    jailSingleMoveDie == null &&
+    activeColor &&
+    (onJailExitAll || (board.stagedMove && onJailSingleMove))
+      ? (`JAIL_${activeColor}` as NodeId)
+      : null;
 
   return (
     <div className={styles.wrapper}>
@@ -149,9 +234,24 @@ export function BoardSvg({
             }
           }}
         >
-          <BoardBaseLayer recommendedTargetIds={board.recommendedTargetIds} />
-          <g>{board.passiveTokens.map(renderEntry)}</g>
-          <g>{board.activeTokens.map(renderEntry)}</g>
+          <BoardBaseLayer
+            recommendedTargetIds={board.recommendedTargetIds}
+            lastMoveFromIds={lastMoveFromIds}
+            lastMoveToIds={lastMoveToIds}
+          />
+          <LastMoveCellsOverlay
+            fromIds={lastMoveFromIds}
+            toIds={lastMoveToIds}
+          />
+          <RecommendedCellsOverlay
+            recommendedIds={board.recommendedTargetIds}
+          />
+          <g>{orderedPassiveTokens.map(renderEntry)}</g>
+          <g>{orderedActiveTokens.map(renderEntry)}</g>
+          <JailExitOverlayLayer
+            jailNodeId={jailExitNodeId}
+            onJailExitAll={board.handleJailTargetClick}
+          />
           <TargetsOverlayLayer
             targets={board.activeTargets}
             hoveredTargetNodeId={board.dragState?.hoveredTarget?.nodeId ?? null}

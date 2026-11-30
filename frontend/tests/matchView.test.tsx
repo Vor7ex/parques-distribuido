@@ -409,7 +409,7 @@ describe('components/MatchView', () => {
       });
     });
 
-    fireEvent.click(screen.getAllByRole('button', { name: /coronar ficha/i })[0]);
+    fireEvent.click(container.querySelector('[data-token-key="u-1-0"]')!);
     expect(ctrl.sent).toContainEqual(
       expect.objectContaining({
         event: 'match.crown_token',
@@ -473,10 +473,16 @@ describe('components/MatchView', () => {
       });
     });
 
+    expect(
+      screen.getByRole('dialog', { name: /resultado de la partida/i }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /victoria/i })).toBeInTheDocument();
     expect(screen.getAllByText(/luis/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/4\/4 meta · 2 capturas/i)).toBeInTheDocument();
-    expect(screen.getByText(/1\/4 meta · 0 capturas/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/controles de dados/i)).toBeInTheDocument();
+    expect(screen.queryByText(/capturas/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/resumen de jugadores/i),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /volver a la sala/i }));
     expect(screen.queryByRole('heading', { name: /victoria/i })).not.toBeInTheDocument();
@@ -528,5 +534,532 @@ describe('components/MatchView', () => {
 
     expect(screen.getByRole('heading', { name: /victoria de ana/i })).toBeInTheDocument();
     expect(screen.getByText(/desconexión de los demás jugadores/i)).toBeInTheDocument();
+  });
+
+  it('keeps third failed jail roll dice and notice visible briefly after immediate turn change', () => {
+    vi.useFakeTimers();
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    startSampleMatch(ctrl);
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 160,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-1',
+          active_color: 'RED',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 1,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de ana.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 170,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          is_bot: false,
+          dice: [2, 5],
+          is_pair: false,
+          consecutive_pairs: 0,
+          jail_attempts_left: 0,
+          has_legal_moves: false,
+          turn_phase: 'WAIT_ROLL',
+          notice_text: 'ana sacó 2-5 sin pares.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 171,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-2',
+          active_color: 'YELLOW',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NO_LEGAL_MOVES',
+          notice_text: 'Turno de luis.',
+        },
+      });
+    });
+
+    expect(screen.getByText(/turno de luis/i)).toBeInTheDocument();
+    const initialDiceEls = Array.from(container.querySelectorAll('[data-die-value]'));
+    expect(initialDiceEls.map((el) => el.getAttribute('data-die-value'))).toEqual(['2', '5']);
+    for (const el of initialDiceEls) {
+      expect((el as HTMLElement).style.backgroundPosition).toBe('');
+    }
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    const landedDiceEls = Array.from(container.querySelectorAll('[data-die-value]'));
+    expect(landedDiceEls.map((el) => (el as HTMLElement).style.backgroundPosition)).toEqual([
+      '20% 0%',
+      '80% 0%',
+    ]);
+
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(container.querySelectorAll('[data-die-value]')).toHaveLength(0);
+  });
+
+  it('keeps move recommendation hidden until the player clicks Sugerir mejor jugada', () => {
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    startSampleMatch(ctrl);
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 160,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-1',
+          active_color: 'RED',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de ana.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 170,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          is_bot: false,
+          dice: [3, 5],
+          is_pair: false,
+          consecutive_pairs: 0,
+          jail_attempts_left: 3,
+          has_legal_moves: true,
+          turn_phase: 'WAIT_ACTION',
+          notice_text: 'ana sacó 3-5.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.move_recommendation',
+        delivery: 'unicast',
+        timestamp_ms: 171,
+        room_id: 'global',
+        payload: {
+          recommendation_id: 'rec-on-demand',
+          dice: [3, 5],
+          action_kind: 'MOVE_SUM',
+          suggested_moves: [
+            {
+              token_id: 0,
+              from_node_id: 'TRACK_00',
+              to_node_id: 'TRACK_08',
+              steps: 8,
+            },
+          ],
+          justification: 'Avanza la ficha #1 8 casillas hasta TRACK_08.',
+        },
+      });
+    });
+
+    expect(
+      screen.queryByText(/mueve la ficha marcada 8 casillas/i),
+    ).not.toBeInTheDocument();
+    expect(
+      container.querySelector('[data-token-key="u-1-0"]')?.getAttribute('data-token-recommended'),
+    ).toBe('false');
+    expect(
+      container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-recommended-target'),
+    ).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /sugerir mejor jugada/i }),
+    );
+    expect(
+      screen.getByText(/mueve la ficha marcada 8 casillas hacia adelante/i),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-token-key="u-1-0"]')?.getAttribute('data-token-recommended'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-recommended-target'),
+    ).toBe('true');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /ocultar sugerencia/i }),
+    );
+    expect(
+      screen.queryByText(/mueve la ficha marcada 8 casillas/i),
+    ).not.toBeInTheDocument();
+    expect(
+      container.querySelector('[data-token-key="u-1-0"]')?.getAttribute('data-token-recommended'),
+    ).toBe('false');
+  });
+
+  it('highlights last moved tokens and origin/destination cells until next dice roll', () => {
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    startSampleMatch(ctrl);
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.board_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 200,
+        room_id: 'global',
+        payload: {
+          actor_participant_id: 'u-1',
+          is_bot: false,
+          action_kind: 'MOVE_SUM',
+          moved_tokens: [
+            {
+              participant_id: 'u-1',
+              token_id: 0,
+              color: 'RED',
+              from_node_id: 'TRACK_00',
+              to_node_id: 'TRACK_08',
+              steps_from_salida: 8,
+            },
+          ],
+          captures: [],
+          tokens_snapshot: SAMPLE_TOKENS.map((t) =>
+            t.participant_id === 'u-1' && t.token_id === 0
+              ? { ...t, node_id: 'TRACK_08', steps_from_salida: 8 }
+              : t,
+          ),
+          notice_text: 'ana movió su ficha.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 205,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-2',
+          active_color: 'YELLOW',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de luis.',
+        },
+      });
+    });
+
+    expect(
+      container.querySelector('[data-node-id="TRACK_00"]')?.getAttribute('data-last-move-from'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-last-move-to'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-token-key="u-1-0"]')?.getAttribute('data-last-moved'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-token-key="u-2-0"]')?.getAttribute('data-last-moved'),
+    ).toBeNull();
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 220,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-2',
+          is_bot: false,
+          dice: [1, 4],
+          is_pair: false,
+          consecutive_pairs: 0,
+          jail_attempts_left: 2,
+          has_legal_moves: false,
+          turn_phase: 'WAIT_ROLL',
+          notice_text: 'luis sacó 1-4.',
+        },
+      });
+    });
+
+    expect(
+      container.querySelector('[data-node-id="TRACK_00"]')?.getAttribute('data-last-move-from'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-last-move-to'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-token-key="u-1-0"]')?.getAttribute('data-last-moved'),
+    ).toBeNull();
+  });
+
+  it('marks all 4 jailed tokens when suggesting JAIL_EXIT_ALL even when suggested_moves has 3 items', () => {
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    act(() => {
+      ctrl.emit({
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: { session_token: 'tok-1', user_id: 'u-1', username: 'ana' },
+      });
+      ctrl.emit({
+        event: 'room.state_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          status: 'IN_PROGRESS',
+          locked: true,
+          host_user_id: 'u-1',
+          participants: [
+            { participant_id: 'u-1', display_name: 'ana', is_bot: false, color: 'RED', connection_status: 'CONNECTED' },
+            { participant_id: 'u-2', display_name: 'luis', is_bot: false, color: 'YELLOW', connection_status: 'CONNECTED' },
+          ],
+        },
+      });
+      ctrl.emit({
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-1',
+          started_at_ms: 120,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'u-2'],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 1, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 2, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+            { participant_id: 'u-1', token_id: 3, color: 'RED', node_id: 'JAIL_RED', steps_from_salida: -1 },
+          ],
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 130,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-1',
+          active_color: 'RED',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de ana.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 140,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          is_bot: false,
+          dice: [5, 5],
+          is_pair: true,
+          consecutive_pairs: 1,
+          jail_attempts_left: 3,
+          has_legal_moves: true,
+          turn_phase: 'WAIT_ACTION',
+          notice_text: '¡Sacaste par!',
+        },
+      });
+      ctrl.emit({
+        event: 'match.move_recommendation',
+        delivery: 'unicast',
+        timestamp_ms: 141,
+        room_id: 'global',
+        payload: {
+          recommendation_id: 'rec-jail-4',
+          dice: [5, 5],
+          action_kind: 'JAIL_EXIT_ALL',
+          suggested_moves: [
+            { token_id: 0, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+            { token_id: 1, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+            { token_id: 2, from_node_id: 'JAIL_RED', to_node_id: 'TRACK_00', steps: 0 },
+          ],
+          justification: 'Saca tus fichas.',
+        },
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /sugerir mejor jugada/i }));
+    for (const id of [0, 1, 2, 3]) {
+      expect(
+        container.querySelector(`[data-token-key="u-1-${id}"]`)?.getAttribute('data-token-recommended'),
+      ).toBe('true');
+    }
+  });
+
+  it('animates and displays rolled dice during initial roll phase', () => {
+    vi.useFakeTimers();
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    startSampleMatch(ctrl);
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 160,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          dice: [4, 6],
+          total: 10,
+          tie_break_round: 0,
+          pending_participants: ['u-2'],
+          winner_participant_id: null,
+        },
+      });
+    });
+
+    const rollingEls = Array.from(container.querySelectorAll('[data-die-value]'));
+    expect(rollingEls.map((el) => el.getAttribute('data-die-value'))).toEqual(['4', '6']);
+    for (const el of rollingEls) {
+      expect((el as HTMLElement).style.backgroundPosition).toBe('');
+    }
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    const landedEls = Array.from(container.querySelectorAll('[data-die-value]'));
+    expect(landedEls.map((el) => (el as HTMLElement).style.backgroundPosition)).toEqual([
+      '60% 0%',
+      '100% 0%',
+    ]);
+  });
+
+  it('shows tie banner and holds initial roll winner summary briefly before hiding it', () => {
+    vi.useFakeTimers();
+    const ctrl = createControlledTransport();
+    render(<App transport={ctrl.transport} />);
+
+    startSampleMatch(ctrl);
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 160,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          dice: [5, 3],
+          total: 8,
+          tie_break_round: 0,
+          pending_participants: ['u-2'],
+          winner_participant_id: null,
+        },
+      });
+      ctrl.emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 170,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-2',
+          display_name: 'luis',
+          dice: [4, 4],
+          total: 8,
+          tie_break_round: 1,
+          pending_participants: ['u-1', 'u-2'],
+          winner_participant_id: null,
+        },
+      });
+    });
+
+    expect(
+      screen.getByText(/¡empate con 8! se repite la tirada inicial para desempatar\./i),
+    ).toBeInTheDocument();
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 180,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          dice: [6, 5],
+          total: 11,
+          tie_break_round: 1,
+          pending_participants: ['u-2'],
+          winner_participant_id: null,
+        },
+      });
+      ctrl.emit({
+        event: 'match.initial_roll_result',
+        delivery: 'broadcast',
+        timestamp_ms: 190,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-2',
+          display_name: 'luis',
+          dice: [2, 3],
+          total: 5,
+          tie_break_round: 1,
+          pending_participants: [],
+          winner_participant_id: 'u-1',
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 191,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-1',
+          active_color: 'RED',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'INITIAL_WINNER',
+          notice_text: 'ana empieza la partida.',
+        },
+      });
+    });
+
+    expect(
+      screen.getByText(/¡ana sacó el mayor puntaje y empieza la partida!/i),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/puntajes iniciales/i)).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(2700);
+    });
+
+    expect(
+      screen.queryByText(/¡ana sacó el mayor puntaje y empieza la partida!/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/puntajes iniciales/i)).not.toBeInTheDocument();
   });
 });

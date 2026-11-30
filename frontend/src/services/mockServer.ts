@@ -413,6 +413,37 @@ export function createMockEngine(
     emitRoomState(null);
   };
 
+  const hasRivalOnNode = (actorId: string, nodeId: NodeId): boolean =>
+    room.participants.some(
+      (p) =>
+        p.participantId !== actorId &&
+        p.connectionStatus === 'CONNECTED' &&
+        p.tokens.some((t) => t.nodeId === nodeId),
+    );
+
+  const scoreSingleMove = (
+    actorId: string,
+    token: MockToken,
+    target: NodeId,
+    steps: number,
+  ): number => {
+    let score = steps * 0.5;
+    if (target === 'META') {
+      score += 120;
+    } else if (!isSafeNode(target) && hasRivalOnNode(actorId, target)) {
+      score += 100;
+    }
+    if (isSafeNode(target)) {
+      score += 40;
+    } else if (isSafeNode(token.nodeId)) {
+      score -= 20;
+    }
+    if (target.startsWith('HOME_') && !token.nodeId.startsWith('HOME_')) {
+      score += 30;
+    }
+    return score;
+  };
+
   const findBestRecommendation = (
     participant: MockParticipant,
     dice: [DieValue, DieValue],
@@ -432,27 +463,71 @@ export function createMockEngine(
       (t) => t.stepsFromSalida >= 0 && t.stepsFromSalida < 71,
     );
 
-    if (isPair && inJail.length >= 1 && inJail.length <= 3) {
+    let best: {
+      score: number;
+      actionKind: ActionKind;
+      moves: PlannedStep[];
+      justification: string;
+    } | null = null;
+
+    const consider = (
+      score: number,
+      actionKind: ActionKind,
+      moves: PlannedStep[],
+      justification: string,
+    ) => {
+      if (!best || score > best.score) {
+        best = { score, actionKind, moves, justification };
+      }
+    };
+
+    if (isPair && inJail.length >= 1 && inJail.length <= 4) {
       const salida = SALIDA_NODE[color];
-      return {
-        actionKind: 'JAIL_EXIT_ALL',
-        moves: inJail.map((t) => ({
+      consider(
+        inJail.length >= 2 ? 110 : 80,
+        'JAIL_EXIT_ALL',
+        inJail.slice(0, 3).map((t) => ({
           token_id: t.tokenId,
           from_node_id: t.nodeId,
           to_node_id: salida,
           steps: 0,
         })),
-        justification: `Saca ${inJail.length} ficha(s) de la cárcel a salida y repite turno.`,
-      };
+        inJail.length === 4
+          ? 'Saca tus fichas de la cárcel para empezar y conserva el turno.'
+          : 'Saca tus fichas de la cárcel y conserva el turno.',
+      );
+
+      if (inJail.length <= 2) {
+        for (const token of onBoard) {
+          const target = advanceNode(token.nodeId, color, d1);
+          if (!target) {
+            continue;
+          }
+          consider(
+            70 + scoreSingleMove(participant.participantId, token, target, d1),
+            'JAIL_EXIT_ONE_AND_MOVE',
+            [
+              {
+                token_id: token.tokenId,
+                from_node_id: token.nodeId,
+                to_node_id: target,
+                steps: d1,
+              },
+            ],
+            `Saca una ficha de la cárcel y mueve la ficha marcada ${d1} casillas hacia adelante.`,
+          );
+        }
+      }
     }
 
     const total = d1 + d2;
     for (const token of onBoard) {
       const target = advanceNode(token.nodeId, color, total);
       if (target) {
-        return {
-          actionKind: 'MOVE_SUM',
-          moves: [
+        consider(
+          scoreSingleMove(participant.participantId, token, target, total) + 5,
+          'MOVE_SUM',
+          [
             {
               token_id: token.tokenId,
               from_node_id: token.nodeId,
@@ -460,42 +535,88 @@ export function createMockEngine(
               steps: total,
             },
           ],
-          justification: `Avanza la ficha #${token.tokenId + 1} ${total} casillas hasta ${target}.`,
-        };
+          target === 'META'
+            ? 'Lleva la ficha marcada hasta la meta.'
+            : `Mueve la ficha marcada ${total} casillas hacia adelante.`,
+        );
       }
     }
 
     if (onBoard.length >= 2) {
-      const firstTarget = advanceNode(onBoard[0].nodeId, color, d1);
-      const secondTarget = advanceNode(onBoard[1].nodeId, color, d2);
-      if (firstTarget && secondTarget) {
-        return {
-          actionKind: 'MOVE_SPLIT',
-          moves: [
-            {
-              token_id: onBoard[0].tokenId,
-              from_node_id: onBoard[0].nodeId,
-              to_node_id: firstTarget,
-              steps: d1,
-            },
-            {
-              token_id: onBoard[1].tokenId,
-              from_node_id: onBoard[1].nodeId,
-              to_node_id: secondTarget,
-              steps: d2,
-            },
-          ],
-          justification: `Divide los dados entre ficha #${onBoard[0].tokenId + 1} y ficha #${onBoard[1].tokenId + 1}.`,
-        };
+      const dieOrders: Array<[DieValue, DieValue]> =
+        d1 === d2 ? [[d1, d2]] : [[d1, d2], [d2, d1]];
+      for (let i = 0; i < onBoard.length; i += 1) {
+        for (let j = i + 1; j < onBoard.length; j += 1) {
+          const tA = onBoard[i];
+          const tB = onBoard[j];
+          for (const [sA, sB] of dieOrders) {
+            const destA = advanceNode(tA.nodeId, color, sA);
+            const destB = advanceNode(tB.nodeId, color, sB);
+            if (!destA || !destB) {
+              continue;
+            }
+            const splitScore =
+              scoreSingleMove(participant.participantId, tA, destA, sA) +
+              scoreSingleMove(participant.participantId, tB, destB, sB);
+            consider(
+              splitScore,
+              'MOVE_SPLIT',
+              [
+                {
+                  token_id: tA.tokenId,
+                  from_node_id: tA.nodeId,
+                  to_node_id: destA,
+                  steps: sA,
+                },
+                {
+                  token_id: tB.tokenId,
+                  from_node_id: tB.nodeId,
+                  to_node_id: destB,
+                  steps: sB,
+                },
+              ],
+              sA === sB
+                ? `Mueve cada ficha marcada ${sA} casillas hacia adelante.`
+                : `Mueve una ficha marcada ${sA} casillas y la otra ${sB} casillas hacia adelante.`,
+            );
+          }
+        }
       }
     }
 
+    if (best) {
+      const chosen = best as {
+        actionKind: ActionKind;
+        moves: PlannedStep[];
+        justification: string;
+      };
+      return {
+        actionKind: chosen.actionKind,
+        moves: chosen.moves,
+        justification: chosen.justification,
+      };
+    }
+
+    let bestSingle: {
+      score: number;
+      moves: PlannedStep[];
+      justification: string;
+    } | null = null;
     for (const die of [d1, d2]) {
       for (const token of onBoard) {
         const target = advanceNode(token.nodeId, color, die);
-        if (target) {
-          return {
-            actionKind: 'MOVE_SINGLE',
+        if (!target) {
+          continue;
+        }
+        const score = scoreSingleMove(
+          participant.participantId,
+          token,
+          target,
+          die,
+        );
+        if (!bestSingle || score > bestSingle.score) {
+          bestSingle = {
+            score,
             moves: [
               {
                 token_id: token.tokenId,
@@ -504,10 +625,21 @@ export function createMockEngine(
                 steps: die,
               },
             ],
-            justification: `Mueve ficha #${token.tokenId + 1} el único dado disponible (${die}).`,
+            justification:
+              target === 'META'
+                ? 'Lleva la ficha marcada hasta la meta.'
+                : `Mueve la ficha marcada ${die} casillas hacia adelante.`,
           };
         }
       }
+    }
+
+    if (bestSingle) {
+      return {
+        actionKind: 'MOVE_SINGLE',
+        moves: bestSingle.moves,
+        justification: bestSingle.justification,
+      };
     }
 
     return null;
@@ -1104,20 +1236,9 @@ export function createMockEngine(
       if (inJail.length === 4) {
         if (isPair) {
           room.consecutivePairs += 1;
+          room.pendingDice = dice;
+          room.turnPhase = 'WAIT_ACTION';
           const salida = SALIDA_NODE[participant.color];
-          const moved: MovedTokenRecord[] = inJail.map((t) => {
-            const from = t.nodeId;
-            t.nodeId = salida;
-            t.stepsFromSalida = 0;
-            return {
-              participant_id: participant.participantId,
-              token_id: t.tokenId,
-              color: participant.color as PlayerColor,
-              from_node_id: from,
-              to_node_id: salida,
-              steps_from_salida: 0,
-            };
-          });
           emit({
             event: 'match.dice_rolled',
             delivery: 'broadcast',
@@ -1132,27 +1253,30 @@ export function createMockEngine(
               consecutive_pairs: room.consecutivePairs,
               jail_attempts_left: room.jailAttemptsLeft,
               has_legal_moves: true,
-              turn_phase: 'WAIT_ROLL',
-              notice_text: `${participant.displayName} sacó pares (${dice[0]}-${dice[1]}) y liberó sus 4 fichas.`,
+              turn_phase: 'WAIT_ACTION',
+              notice_text: '¡Sacaste par! Saca tus fichas de la cárcel para empezar.',
             },
           });
           emit({
-            event: 'match.board_updated',
-            delivery: 'broadcast',
+            event: 'match.move_recommendation',
+            delivery: 'unicast',
             timestamp_ms: now(),
             room_id: 'global',
-            request_id: envelope.request_id ?? null,
+            request_id: null,
             payload: {
-              actor_participant_id: participant.participantId,
-              is_bot: participant.isBot,
+              recommendation_id: nextId('rec'),
+              dice,
               action_kind: 'JAIL_EXIT_ALL',
-              moved_tokens: moved,
-              captures: [],
-              tokens_snapshot: buildTokensSnapshot(),
-              notice_text: `${participant.displayName} sacó sus 4 fichas a salida.`,
+              suggested_moves: inJail.slice(0, 3).map((t) => ({
+                token_id: t.tokenId,
+                from_node_id: t.nodeId,
+                to_node_id: salida,
+                steps: 0,
+              })),
+              justification:
+                'Saca tus fichas de la cárcel para empezar y conserva el turno.',
             },
           });
-          advanceTurn('PAIRS_RETAIN', null);
           return;
         }
 
@@ -1446,10 +1570,10 @@ export function createMockEngine(
         return;
       }
       const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
-      if (inJail.length === 0 || inJail.length > 3) {
+      if (inJail.length === 0 || inJail.length > 4) {
         emitError(
           'ILLEGAL_MOVE',
-          'No hay entre 1 y 3 fichas disponibles en la cárcel.',
+          'No hay fichas disponibles en la cárcel.',
           envelope.event,
           envelope.request_id,
         );

@@ -53,9 +53,23 @@ function AppContent() {
     state.match.matchId !== null &&
     state.match.turnOrder.includes(state.session.userId);
 
+  const shellClassName = showMatchView
+    ? `${styles.shell} ${styles.shellMatch}`
+    : styles.shell;
+  const headerClassName = [
+    styles.header,
+    state.session ? styles.headerWithSession : '',
+    showMatchView ? styles.headerCompact : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const mainClassName = showMatchView
+    ? `${styles.main} ${styles.mainMatch}`
+    : styles.main;
+
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
+    <div className={shellClassName}>
+      <header className={headerClassName}>
         <h1 className={styles.logo} aria-label="Parqués">
           {TITLE_LETTERS.map((letter) => (
             <span key={letter.id} className={styles.legoLetter} aria-hidden="true">
@@ -63,19 +77,21 @@ function AppContent() {
             </span>
           ))}
         </h1>
+        {state.session && (
+          <SessionBar
+            username={state.session.username}
+            isConnected={isConnected}
+            onLogout={() => sendEvent('auth.logout', {})}
+          />
+        )}
       </header>
-      <main className={styles.main}>
+      <main className={mainClassName}>
         {!state.session ? (
           <AuthPanel />
+        ) : showMatchView ? (
+          <MatchView />
         ) : (
-          <>
-            <SessionBar
-              username={state.session.username}
-              isConnected={isConnected}
-              onLogout={() => sendEvent('auth.logout', {})}
-            />
-            {showMatchView ? <MatchView /> : <LobbyPanel />}
-          </>
+          <LobbyPanel />
         )}
       </main>
     </div>

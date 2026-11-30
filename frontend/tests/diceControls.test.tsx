@@ -125,10 +125,22 @@ describe('components/DiceControls (T036)', () => {
     });
 
     const rollBtn = screen.getByRole('button', { name: /lanzar dados/i });
+    const region = screen.getByRole('region', { name: /controles de dados/i });
+    expect(region.firstElementChild).toBe(rollBtn);
+    expect(rollBtn.closest('.tactile-card')).toBeNull();
     expect(rollBtn).toBeEnabled();
     fireEvent.click(rollBtn);
     expect(onRollDice).toHaveBeenCalledTimes(1);
     activeView.unmount();
+
+    const actionPhase = renderDiceControls({
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [3, 5],
+    });
+    expect(
+      screen.getByRole('button', { name: /lanzar dados/i }),
+    ).toBeDisabled();
+    actionPhase.unmount();
 
     const otherTurn = renderDiceControls({
       turnPhase: 'WAIT_ROLL',
@@ -198,10 +210,7 @@ describe('components/DiceControls (T036)', () => {
     expect(screen.getByText(/2 intentos restantes/i)).toBeInTheDocument();
   });
 
-  it('offers EXIT_ALL and EXIT_ONE_AND_MOVE for 1-2 jailed tokens, and restricts 3 jailed tokens to EXIT_ALL', () => {
-    const onJailExitAll = vi.fn();
-    const onToggleJailSingleMove = vi.fn();
-
+  it('guides board interactions via hints without rendering jail or crown buttons inside the panel', () => {
     const twoInJail = renderDiceControls({
       turnPhase: 'WAIT_ACTION',
       pendingDice: [5, 5],
@@ -211,42 +220,19 @@ describe('components/DiceControls (T036)', () => {
         makeToken(2, 'TRACK_05', 5),
         makeToken(3, 'TRACK_10', 10),
       ],
-      onJailExitAll,
-      onToggleJailSingleMove,
-    });
-
-    fireEvent.click(
-      screen.getByRole('button', { name: /sacar fichas de la cárcel/i }),
-    );
-    expect(onJailExitAll).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(
-      screen.getByRole('button', { name: /sacar 1 y mover otra/i }),
-    );
-    expect(onToggleJailSingleMove).toHaveBeenCalledTimes(1);
-    twoInJail.unmount();
-
-    renderDiceControls({
-      turnPhase: 'WAIT_ACTION',
-      pendingDice: [5, 5],
-      localTokens: [
-        makeToken(0, 'JAIL_RED', -1),
-        makeToken(1, 'JAIL_RED', -1),
-        makeToken(2, 'JAIL_RED', -1),
-        makeToken(3, 'TRACK_05', 5),
-      ],
     });
 
     expect(
-      screen.getByRole('button', { name: /sacar fichas de la cárcel/i }),
-    ).toBeEnabled();
+      screen.getByText(/haz clic en la cárcel para sacar tus fichas/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /sacar fichas de la cárcel/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /sacar 1 y mover otra/i }),
     ).not.toBeInTheDocument();
-  });
+    twoInJail.unmount();
 
-  it('lists eligible non-META tokens for crowning on WAIT_CROWN_CHOICE', () => {
-    const onCrownToken = vi.fn();
     renderDiceControls({
       turnPhase: 'WAIT_CROWN_CHOICE',
       pendingDice: [3, 3],
@@ -257,16 +243,16 @@ describe('components/DiceControls (T036)', () => {
         makeToken(2, 'HOME_RED_4', 68),
         makeToken(3, 'META', 71),
       ],
-      onCrownToken,
     });
 
-    const crownButtons = screen.getAllByRole('button', { name: /coronar ficha/i });
-    expect(crownButtons).toHaveLength(3);
-    fireEvent.click(crownButtons[1]);
-    expect(onCrownToken).toHaveBeenCalledWith(1);
+    expect(
+      screen.getByText(/haz clic en una de tus fichas en el tablero/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /coronar ficha/i }),
+    ).not.toBeInTheDocument();
   });
-
-  it('displays move recommendation justification only during local turn', () => {
+  it('shows move recommendation only when requested via button during local turn', () => {
     const localRec = renderDiceControls({
       turnPhase: 'WAIT_ACTION',
       pendingDice: [3, 5],
@@ -287,8 +273,23 @@ describe('components/DiceControls (T036)', () => {
     });
 
     expect(
-      screen.getByText(/avanza la ficha #1 8 casillas/i),
+      screen.queryByText(/mueve la ficha marcada 8 casillas hacia adelante/i),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /sugerir mejor jugada/i }),
+    );
+    expect(
+      screen.getByText(/mueve la ficha marcada 8 casillas hacia adelante/i),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/#1|TRACK_08|casilla 08/i)).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /ocultar sugerencia/i }),
+    );
+    expect(
+      screen.queryByText(/mueve la ficha marcada 8 casillas hacia adelante/i),
+    ).not.toBeInTheDocument();
     localRec.unmount();
 
     renderDiceControls({
@@ -305,7 +306,46 @@ describe('components/DiceControls (T036)', () => {
     });
 
     expect(
-      screen.queryByText(/avanza la ficha #1 8 casillas/i),
+      screen.queryByRole('button', { name: /sugerir mejor jugada/i }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/mueve la ficha marcada 8 casillas/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows starter jail prompt without panel button when 4 tokens are in jail with a pair', () => {
+    renderDiceControls({
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [4, 4],
+    });
+
+    expect(
+      screen.getByText(/¡sacaste par! saca tus fichas de la cárcel para empezar\./i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /sacar fichas de la cárcel/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('displays split move recommendation steps without token or cell numbers', () => {
+    renderDiceControls({
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [5, 2],
+      recommendation: {
+        recommendation_id: 'rec-split',
+        dice: [5, 2],
+        action_kind: 'MOVE_SPLIT',
+        suggested_moves: [
+          { token_id: 0, from_node_id: 'TRACK_00', to_node_id: 'TRACK_05', steps: 5 },
+          { token_id: 1, from_node_id: 'TRACK_00', to_node_id: 'TRACK_02', steps: 2 },
+        ],
+        justification: 'legacy',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /sugerir mejor jugada/i }));
+    expect(
+      screen.getByText(/mueve una ficha marcada 5 casillas y la otra 2 casillas hacia adelante./i),
+    ).toBeInTheDocument();
   });
 });

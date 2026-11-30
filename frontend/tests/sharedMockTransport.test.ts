@@ -497,4 +497,64 @@ describe('services/sharedMockTransport', () => {
     tab2.transport.disconnect();
     tab3.transport.disconnect();
   });
+
+  it('completes Berkeley sync and emits match.started across two tabs', () => {
+    const storage = createMemoryStorage();
+    const hub = createSimpleChannelHub();
+
+    const tab1 = createSharedMockTransport({
+      storage,
+      createChannel: () => hub.createChannel(),
+    });
+    const tab2 = createSharedMockTransport({
+      storage,
+      createChannel: () => hub.createChannel(),
+    });
+
+    const received1: ServerToClientEnvelope[] = [];
+    const received2: ServerToClientEnvelope[] = [];
+    let token1 = '';
+    let token2 = '';
+
+    tab1.subscribe((msg) => {
+      received1.push(msg);
+      if (msg.event === 'time.sync_request') {
+        tab1.send({
+          event: 'time.sync_client_time',
+          session_token: token1,
+          room_id: 'global',
+          payload: { sync_id: msg.payload.sync_id, client_time_ms: 1000 },
+        });
+      }
+    });
+    tab2.subscribe((msg) => {
+      received2.push(msg);
+      if (msg.event === 'time.sync_request') {
+        tab2.send({
+          event: 'time.sync_client_time',
+          session_token: token2,
+          room_id: 'global',
+          payload: { sync_id: msg.payload.sync_id, client_time_ms: 1000 },
+        });
+      }
+    });
+    tab1.connect();
+    tab2.connect();
+
+    token1 = registerAndLogin(tab1, received1, 'ana');
+    token2 = registerAndLogin(tab2, received2, 'luis');
+
+    tab1.send({ event: 'room.join', session_token: token1, room_id: 'global', payload: {} });
+    tab1.send({ event: 'room.select_color', session_token: token1, room_id: 'global', payload: { color: 'RED' } });
+    tab2.send({ event: 'room.join', session_token: token2, room_id: 'global', payload: {} });
+    tab2.send({ event: 'room.select_color', session_token: token2, room_id: 'global', payload: { color: 'YELLOW' } });
+
+    tab1.send({ event: 'room.start_match', session_token: token1, room_id: 'global', payload: {} });
+
+    expect(received1.some((m) => m.event === 'match.started')).toBe(true);
+    expect(received2.some((m) => m.event === 'match.started')).toBe(true);
+
+    tab1.disconnect();
+    tab2.disconnect();
+  });
 });

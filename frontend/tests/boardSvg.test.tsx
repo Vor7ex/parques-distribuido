@@ -2,6 +2,11 @@ import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardSvg, type BoardSvgProps } from '../src/components/BoardSvg';
 import {
+  resetDicePreloadForTests,
+  rollingDiceSprite,
+  whiteDiceSprite,
+} from '../src/components/diceAssets';
+import {
   BOARD_LAYOUT,
   BOARD_VIEWBOX_SIZE,
   getTokenPosition,
@@ -45,6 +50,7 @@ function makeFullJailTokens(): TokenSnapshot[] {
 
 function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
   const onMoveTokens = overrides.onMoveTokens ?? vi.fn();
+  const onJailExitAll = overrides.onJailExitAll;
   const onJailSingleMove = overrides.onJailSingleMove ?? vi.fn();
   const onCrownToken = overrides.onCrownToken ?? vi.fn();
 
@@ -73,6 +79,7 @@ function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
       recommendedMoves={overrides.recommendedMoves}
       jailSingleMoveDie={overrides.jailSingleMoveDie}
       onMoveTokens={onMoveTokens}
+      onJailExitAll={onJailExitAll}
       onJailSingleMove={onJailSingleMove}
       onCrownToken={onCrownToken}
     />,
@@ -424,11 +431,119 @@ describe('components/BoardSvg (T035)', () => {
     expect(
       container.querySelector('[data-node-id="TRACK_08"]')?.getAttribute('data-recommended-target'),
     ).toBe('true');
+    expect(
+      container.querySelector('[data-recommended-overlay="true"][data-node-id="TRACK_08"]'),
+    ).not.toBeNull();
 
     fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
     fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="TRACK_18"]')!);
     expect(onMoveTokens).toHaveBeenCalledWith([
       { token_id: 1, to_node_id: 'TRACK_18' },
     ]);
+  });
+
+  it('draws a 3D-fitted capsule border around selected tokens instead of an off-center circle', () => {
+    const tokens = [makeToken('p-red', 'RED', 0, 'TRACK_00', 0)];
+    const { container } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+    });
+
+    const tokenEl = container.querySelector('[data-token-key="p-red-0"]')!;
+    fireEvent.click(tokenEl);
+
+    const outline = tokenEl.querySelector('[data-token-outline="true"]');
+    expect(outline).not.toBeNull();
+    expect(outline?.getAttribute('stroke')).toBe('#f59e0b');
+    const width = Number(outline?.getAttribute('width'));
+    const height = Number(outline?.getAttribute('height'));
+    expect(height - width).toBeCloseTo(2.5, 2);
+  });
+
+  it('paints the selected token and its border above stacked sibling tokens', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 1, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 2, 'TRACK_00', 0),
+    ];
+    const { container } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+    });
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+
+    const renderedKeys = Array.from(
+      container.querySelectorAll('[data-token-key]'),
+    ).map((el) => el.getAttribute('data-token-key'));
+    expect(renderedKeys[renderedKeys.length - 1]).toBe('p-red-0');
+  });
+
+  it('triggers onJailExitAll when clicking the highlighted jail on a pair roll', () => {
+    const onJailExitAll = vi.fn();
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 2, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 3, 'JAIL_RED', -1),
+    ];
+    const { container } = renderBoard({
+      tokens,
+      pendingDice: [5, 5],
+      onJailExitAll,
+    });
+
+    const jailTarget = container.querySelector('[data-jail-exit-target="true"]');
+    expect(jailTarget).not.toBeNull();
+    fireEvent.click(jailTarget!);
+    expect(onJailExitAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports EXIT_ONE_AND_MOVE directly on the board by moving a token one die and clicking the jail', () => {
+    const onJailSingleMove = vi.fn();
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'TRACK_00', 0),
+    ];
+    const { container } = renderBoard({
+      tokens,
+      pendingDice: [4, 4],
+      onJailExitAll: vi.fn(),
+      onJailSingleMove,
+    });
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    fireEvent.click(
+      container.querySelector('[data-valid-target="true"][data-node-id="TRACK_04"]')!,
+    );
+    fireEvent.click(container.querySelector('[data-jail-exit-target="true"]')!);
+
+    expect(onJailSingleMove).toHaveBeenCalledWith({
+      token_id: 1,
+      to_node_id: 'TRACK_04',
+    });
+  });
+
+  it('preloads dice sprites once when the board mounts', () => {
+    resetDicePreloadForTests();
+    const createdSrcs: string[] = [];
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      set src(value: string) {
+        createdSrcs.push(value);
+      }
+      decode() {
+        return Promise.resolve();
+      }
+    } as unknown as typeof Image;
+
+    try {
+      renderBoard();
+      renderBoard();
+      expect(createdSrcs).toEqual([rollingDiceSprite, whiteDiceSprite]);
+    } finally {
+      globalThis.Image = OriginalImage;
+      resetDicePreloadForTests();
+    }
   });
 });

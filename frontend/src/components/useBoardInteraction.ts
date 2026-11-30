@@ -40,6 +40,7 @@ export interface UseBoardInteractionParams {
   recommendedMoves?: readonly MoveIntent[];
   jailSingleMoveDie: DieValue | null;
   onMoveTokens: (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => void;
+  onJailExitAll?: () => void;
   onJailSingleMove?: (move: MoveIntent) => void;
   onCrownToken?: (tokenId: TokenId) => void;
 }
@@ -53,6 +54,7 @@ export function useBoardInteraction({
   recommendedMoves,
   jailSingleMoveDie,
   onMoveTokens,
+  onJailExitAll,
   onJailSingleMove,
   onCrownToken,
 }: UseBoardInteractionParams) {
@@ -145,6 +147,22 @@ export function useBoardInteraction({
     turnPhase,
   ]);
 
+  const inJailCount =
+    localParticipantId !== null
+      ? tokens.filter(
+          (t) =>
+            t.participant_id === localParticipantId && t.steps_from_salida < 0,
+        ).length
+      : 0;
+  const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
+  const canExitOneFromJail =
+    isLocalTurn &&
+    turnPhase === 'WAIT_ACTION' &&
+    isPair &&
+    inJailCount >= 1 &&
+    inJailCount <= 2 &&
+    onJailSingleMove !== undefined;
+
   const commitMoveToTarget = (token: TokenSnapshot, target: TargetOption) => {
     const outcome = resolveCommitOutcome(
       token,
@@ -153,6 +171,7 @@ export function useBoardInteraction({
       localParticipantId,
       stagedMove,
       jailSingleMoveDie,
+      canExitOneFromJail,
     );
     if (outcome.kind === 'JAIL_SINGLE') {
       resetInteraction();
@@ -170,6 +189,19 @@ export function useBoardInteraction({
       stagedMove: outcome.stagedMove,
     });
     setDragState(null);
+  };
+
+  const handleJailTargetClick = () => {
+    if (stagedMove && canExitOneFromJail) {
+      resetInteraction();
+      onJailSingleMove?.({
+        token_id: stagedMove.tokenId,
+        to_node_id: stagedMove.toNodeId,
+      });
+      return;
+    }
+    resetInteraction();
+    onJailExitAll?.();
   };
 
   const handleTokenActivate = (token: TokenSnapshot) => {
@@ -306,6 +338,7 @@ export function useBoardInteraction({
     clearSelection,
     cancelDrag: () => setDragState(null),
     commitMoveToTarget,
+    handleJailTargetClick,
     handleTokenActivate,
     handleTokenPointerDown,
     handleSvgPointerMove,

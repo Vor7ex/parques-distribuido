@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import rollingDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/dice_roll_numbers.png';
-import whiteDiceSprite from '../../assets/CuteDice - AssetPack_v1.0/PixelDice_White.png';
 import type {
   DieValue,
   ParticipantInfo,
@@ -9,7 +7,15 @@ import type {
   TurnPhase,
   UnicastPayloadByEvent,
 } from '../contracts/events';
-import type { InitialRollRecord } from '../state/gameReducer';
+import type {
+  InitialRollBannerState,
+  InitialRollRecord,
+} from '../state/gameReducer';
+import {
+  preloadDiceSprites,
+  rollingDiceSprite,
+  whiteDiceSprite,
+} from './diceAssets';
 import styles from './DiceControls.module.css';
 
 export interface DiceControlsProps {
@@ -25,26 +31,52 @@ export interface DiceControlsProps {
   jailAttemptsLeft: number;
   pendingInitialIds: readonly string[];
   initialRolls: Readonly<Record<string, InitialRollRecord>>;
+  initialRollBanner?: InitialRollBannerState | null;
+  showInitialSummary?: boolean;
   participants: readonly ParticipantInfo[];
   localTokens: readonly TokenSnapshot[];
-  jailSingleMoveActive: boolean;
+  jailSingleMoveActive?: boolean;
   isRolling?: boolean;
   recommendation: UnicastPayloadByEvent['match.move_recommendation'] | null;
+  recommendationVisible?: boolean;
+  onToggleRecommendation?: () => void;
   onRollInitial: () => void;
   onRollDice: () => void;
-  onJailExitAll: () => void;
-  onToggleJailSingleMove: () => void;
-  onCrownToken: (tokenId: TokenId) => void;
+  onJailExitAll?: () => void;
+  onToggleJailSingleMove?: () => void;
+  onCrownToken?: (tokenId: TokenId) => void;
 }
 
-function formatTokenZone(token: TokenSnapshot): string {
-  if (token.steps_from_salida < 0) {
-    return 'Cárcel';
+function summarizeRecommendation(
+  recommendation: UnicastPayloadByEvent['match.move_recommendation'],
+  inJailCount: number,
+): string {
+  const { action_kind: actionKind, dice, suggested_moves: moves } = recommendation;
+  if (actionKind === 'JAIL_EXIT_ALL') {
+    return inJailCount === 4
+      ? 'Saca tus fichas de la cárcel para empezar y conserva el turno.'
+      : 'Saca tus fichas de la cárcel y conserva el turno.';
   }
-  if (token.node_id.startsWith('HOME_')) {
-    return 'Pasillo';
+  if (actionKind === 'JAIL_EXIT_ONE_AND_MOVE') {
+    const steps = moves[0]?.steps ?? dice[0];
+    return `Saca una ficha de la cárcel y mueve la ficha marcada ${steps} casillas hacia adelante.`;
   }
-  return 'Pista';
+  if (actionKind === 'MOVE_SPLIT') {
+    const s1 = moves[0]?.steps ?? dice[0];
+    const s2 = moves[1]?.steps ?? dice[1];
+    return s1 === s2
+      ? `Mueve cada ficha marcada ${s1} casillas hacia adelante.`
+      : `Mueve una ficha marcada ${s1} casillas y la otra ${s2} casillas hacia adelante.`;
+  }
+  if (actionKind === 'CROWN') {
+    return 'Elige una ficha para llevarla directo a la meta.';
+  }
+  const target = moves[0]?.to_node_id;
+  if (target === 'META') {
+    return 'Lleva la ficha marcada hasta la meta.';
+  }
+  const steps = moves[0]?.steps ?? (actionKind === 'MOVE_SUM' ? dice[0] + dice[1] : dice[0]);
+  return `Mueve la ficha marcada ${steps} casillas hacia adelante.`;
 }
 
 function resolveTurnTitle(
@@ -92,83 +124,73 @@ function SpriteDie({
   );
 }
 
-function InitialRollSection({
-  isConnected,
-  localParticipantId,
-  pendingInitialIds,
+function InitialRollList({
   initialRolls,
   participants,
-  onRollInitial,
 }: {
-  isConnected: boolean;
-  localParticipantId: string | null;
-  pendingInitialIds: readonly string[];
   initialRolls: Readonly<Record<string, InitialRollRecord>>;
   participants: readonly ParticipantInfo[];
-  onRollInitial: () => void;
 }) {
-  const isPending =
-    localParticipantId !== null &&
-    pendingInitialIds.includes(localParticipantId);
   const participantMap = new Map(
     participants.map((p) => [p.participant_id, p.display_name] as const),
   );
   const rollEntries = Object.entries(initialRolls);
 
-  return (
-    <>
-      <button
-        type="button"
-        disabled={!isConnected || !isPending}
-        className={`tactile-btn tactile-btn--primary ${styles.actionBtn}`}
-        onClick={onRollInitial}
-      >
-        {isPending ? 'Tirar dado inicial' : 'Esperando a los demás jugadores'}
-      </button>
-      {rollEntries.length > 0 && (
-        <ul className={styles.list}>
-          {rollEntries.map(([participantId, record]) => (
-            <li key={participantId} className={styles.rollRow}>
-              <span>{participantMap.get(participantId) ?? 'Jugador'}</span>
-              <span>{record.total}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-function CrownChoiceSection({
-  isConnected,
-  isLocalTurn,
-  localTokens,
-  onCrownToken,
-}: {
-  isConnected: boolean;
-  isLocalTurn: boolean;
-  localTokens: readonly TokenSnapshot[];
-  onCrownToken: (tokenId: TokenId) => void;
-}) {
-  const eligibleTokens = localTokens.filter((t) => t.node_id !== 'META');
-  if (!isLocalTurn) {
+  if (rollEntries.length === 0) {
     return null;
   }
+
   return (
-    <ul className={styles.list}>
-      {eligibleTokens.map((token) => (
-        <li key={token.token_id}>
-          <button
-            type="button"
-            disabled={!isConnected}
-            className={`tactile-btn tactile-btn--primary ${styles.crownBtn}`}
-            onClick={() => onCrownToken(token.token_id)}
-          >
-            Coronar ficha #{token.token_id + 1} ({formatTokenZone(token)})
-          </button>
+    <ul className={styles.list} aria-label="Puntajes iniciales">
+      {rollEntries.map(([participantId, record]) => (
+        <li key={participantId} className={styles.rollRow}>
+          <span>{participantMap.get(participantId) ?? 'Jugador'}</span>
+          <span>{record.total}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+function PrimaryRollButton({
+  isConnected,
+  isLocalTurn,
+  turnPhase,
+  isInitialPending,
+  onRollInitial,
+  onRollDice,
+}: {
+  isConnected: boolean;
+  isLocalTurn: boolean;
+  turnPhase: TurnPhase | null;
+  isInitialPending: boolean;
+  onRollInitial: () => void;
+  onRollDice: () => void;
+}) {
+  if (turnPhase === 'WAIT_INITIAL_ROLL') {
+    return (
+      <button
+        type="button"
+        disabled={!isConnected || !isInitialPending}
+        className={`tactile-btn tactile-btn--primary ${styles.primaryRollBtn}`}
+        onClick={onRollInitial}
+      >
+        {isInitialPending
+          ? 'Tirar dado inicial'
+          : 'Esperando a los demás jugadores'}
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={!isConnected || !isLocalTurn || turnPhase !== 'WAIT_ROLL'}
+      className={`tactile-btn tactile-btn--primary ${styles.primaryRollBtn}`}
+      onClick={onRollDice}
+    >
+      Lanzar dados
+    </button>
   );
 }
 
@@ -194,7 +216,7 @@ function resolveDiceControlFlags(
     turnPhase === 'WAIT_ACTION' &&
     isPair &&
     inJailCount >= 1 &&
-    inJailCount <= 3;
+    inJailCount <= 4;
   const secondsLeft =
     turnDeadlineMs === null
       ? null
@@ -207,65 +229,6 @@ function resolveDiceControlFlags(
     canExitOneAndMove: canExitAll && inJailCount <= 2 && onBoardCount >= 1,
     secondsLeft,
   };
-}
-
-function TurnActionButtons({
-  isConnected,
-  isLocalTurn,
-  turnPhase,
-  canExitAll,
-  canExitOneAndMove,
-  jailSingleMoveActive,
-  onRollDice,
-  onJailExitAll,
-  onToggleJailSingleMove,
-}: {
-  isConnected: boolean;
-  isLocalTurn: boolean;
-  turnPhase: TurnPhase | null;
-  canExitAll: boolean;
-  canExitOneAndMove: boolean;
-  jailSingleMoveActive: boolean;
-  onRollDice: () => void;
-  onJailExitAll: () => void;
-  onToggleJailSingleMove: () => void;
-}) {
-  return (
-    <>
-      {turnPhase === 'WAIT_ROLL' && (
-        <button
-          type="button"
-          disabled={!isConnected || !isLocalTurn}
-          className={`tactile-btn tactile-btn--primary ${styles.actionBtn}`}
-          onClick={onRollDice}
-        >
-          Lanzar dados
-        </button>
-      )}
-      {canExitAll && (
-        <button
-          type="button"
-          disabled={!isConnected}
-          className={`tactile-btn tactile-btn--primary ${styles.actionBtn}`}
-          onClick={onJailExitAll}
-        >
-          Sacar fichas de la cárcel
-        </button>
-      )}
-      {canExitOneAndMove && (
-        <button
-          type="button"
-          disabled={!isConnected}
-          className={`tactile-btn tactile-btn--secondary ${styles.actionBtn}`}
-          onClick={onToggleJailSingleMove}
-        >
-          {jailSingleMoveActive
-            ? 'Cancelar salida individual'
-            : 'Sacar 1 y mover otra'}
-        </button>
-      )}
-    </>
-  );
 }
 
 export function DiceControls({
@@ -281,18 +244,23 @@ export function DiceControls({
   jailAttemptsLeft,
   pendingInitialIds,
   initialRolls,
+  initialRollBanner = null,
+  showInitialSummary = false,
   participants,
   localTokens,
-  jailSingleMoveActive,
   isRolling = false,
   recommendation,
+  recommendationVisible,
+  onToggleRecommendation,
   onRollInitial,
   onRollDice,
-  onJailExitAll,
-  onToggleJailSingleMove,
-  onCrownToken,
 }: DiceControlsProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [internalRecId, setInternalRecId] = useState<string | null>(null);
+
+  useEffect(() => {
+    preloadDiceSprites();
+  }, []);
 
   useEffect(() => {
     if (turnDeadlineMs === null) {
@@ -321,87 +289,136 @@ export function DiceControls({
     clockOffsetMs,
   );
 
+  const hasRecommendation =
+    isLocalTurn && turnPhase === 'WAIT_ACTION' && recommendation !== null;
+  const isRecVisible =
+    hasRecommendation &&
+    (recommendationVisible !== undefined
+      ? recommendationVisible
+      : internalRecId === recommendation.recommendation_id);
+  const handleToggleRecommendation = () => {
+    if (onToggleRecommendation) {
+      onToggleRecommendation();
+      return;
+    }
+    setInternalRecId((prev) =>
+      !recommendation || prev === recommendation.recommendation_id
+        ? null
+        : recommendation.recommendation_id,
+    );
+  };
+
+  const isInitialPending =
+    localParticipantId !== null &&
+    pendingInitialIds.includes(localParticipantId);
+
   return (
-    <section
-      className={`tactile-card ${styles.panel}`}
-      aria-label="Controles de dados"
-    >
-      <div className={styles.headerRow}>
-        <h2 className={styles.title}>
-          {resolveTurnTitle(turnPhase, isLocalTurn, activeParticipantName)}
-        </h2>
-        {secondsLeft !== null && (
-          <span
-            role="timer"
-            data-timer-urgent={secondsLeft <= 10 ? 'true' : undefined}
-            className={`${styles.timerPill} ${secondsLeft <= 10 ? styles.timerUrgent : ''}`}
-          >
-            {secondsLeft}s
-          </span>
-        )}
-      </div>
-
-      {pendingDice && (
-        <div className={styles.diceStage} aria-label="Dados actuales">
-          <SpriteDie value={pendingDice[0]} rolling={isRolling} />
-          <SpriteDie value={pendingDice[1]} rolling={isRolling} />
-        </div>
-      )}
-
-      {(consecutivePairs > 0 || inJailCount === 4) && (
-        <div className={styles.metaRow}>
-          {consecutivePairs > 0 && (
-            <span className={styles.badge}>
-              {consecutivePairs} pares seguidos
-            </span>
-          )}
-          {inJailCount === 4 && (
-            <span className={styles.badge}>
-              {jailAttemptsLeft} intentos restantes
-            </span>
-          )}
-        </div>
-      )}
-
-      {turnPhase === 'WAIT_INITIAL_ROLL' && (
-        <InitialRollSection
-          isConnected={isConnected}
-          localParticipantId={localParticipantId}
-          pendingInitialIds={pendingInitialIds}
-          initialRolls={initialRolls}
-          participants={participants}
-          onRollInitial={onRollInitial}
-        />
-      )}
-
-      <TurnActionButtons
+    <section className={styles.controlsRoot} aria-label="Controles de dados">
+      <PrimaryRollButton
         isConnected={isConnected}
         isLocalTurn={isLocalTurn}
         turnPhase={turnPhase}
-        canExitAll={canExitAll}
-        canExitOneAndMove={canExitOneAndMove}
-        jailSingleMoveActive={jailSingleMoveActive}
+        isInitialPending={isInitialPending}
+        onRollInitial={onRollInitial}
         onRollDice={onRollDice}
-        onJailExitAll={onJailExitAll}
-        onToggleJailSingleMove={onToggleJailSingleMove}
       />
 
-      {turnPhase === 'WAIT_CROWN_CHOICE' && (
-        <CrownChoiceSection
-          isConnected={isConnected}
-          isLocalTurn={isLocalTurn}
-          localTokens={localTokens}
-          onCrownToken={onCrownToken}
-        />
-      )}
+      <div className={`tactile-card ${styles.panel}`}>
+        <div className={styles.headerRow}>
+          <h2 className={styles.title}>
+            {resolveTurnTitle(turnPhase, isLocalTurn, activeParticipantName)}
+          </h2>
+          {secondsLeft !== null && (
+            <span
+              role="timer"
+              data-timer-urgent={secondsLeft <= 10 ? 'true' : undefined}
+              className={`${styles.timerPill} ${secondsLeft <= 10 ? styles.timerUrgent : ''}`}
+            >
+              {secondsLeft}s
+            </span>
+          )}
+        </div>
 
-      {isLocalTurn && recommendation && (
-        <p className={styles.recommendation}>{recommendation.justification}</p>
-      )}
+        {pendingDice && (
+          <div className={styles.diceStage} aria-label="Dados actuales">
+            <SpriteDie value={pendingDice[0]} rolling={isRolling} />
+            <SpriteDie value={pendingDice[1]} rolling={isRolling} />
+          </div>
+        )}
+        {canExitAll && inJailCount === 4 && (
+          <p className={styles.hint}>
+            ¡Sacaste par! Saca tus fichas de la cárcel para empezar.
+          </p>
+        )}
+        {canExitAll && inJailCount >= 1 && inJailCount <= 3 && (
+          <p className={styles.hint}>
+            {canExitOneAndMove
+              ? '¡Sacaste par! Haz clic en la cárcel para sacar tus fichas, o mueve una ficha y toca la cárcel para sacar 1.'
+              : '¡Sacaste par! Haz clic en tu cárcel en el tablero para sacar tus fichas.'}
+          </p>
+        )}
 
-      {!isConnected && (
-        <p className={styles.hint}>Sin conexión con el servidor.</p>
-      )}
+        {(consecutivePairs > 0 || inJailCount === 4) && (
+          <div className={styles.metaRow}>
+            {consecutivePairs > 0 && (
+              <span className={styles.badge}>
+                {consecutivePairs} pares seguidos
+              </span>
+            )}
+            {inJailCount === 4 && (
+              <span className={styles.badge}>
+                {jailAttemptsLeft} intentos restantes
+              </span>
+            )}
+          </div>
+        )}
+
+        {initialRollBanner && (
+          <p
+            role="status"
+            className={`${styles.initialBanner} ${
+              initialRollBanner.kind === 'TIE'
+                ? styles.initialBannerTie
+                : styles.initialBannerWinner
+            }`}
+          >
+            {initialRollBanner.text}
+          </p>
+        )}
+
+        {(turnPhase === 'WAIT_INITIAL_ROLL' || showInitialSummary) && (
+          <InitialRollList
+            initialRolls={initialRolls}
+            participants={participants}
+          />
+        )}
+
+        {isLocalTurn && turnPhase === 'WAIT_CROWN_CHOICE' && (
+          <p className={styles.hint}>
+            ¡3 pares seguidos! Haz clic en una de tus fichas en el tablero para llevarla a la meta.
+          </p>
+        )}
+
+        {hasRecommendation && (
+          <button
+            type="button"
+            className={`tactile-btn tactile-btn--secondary ${styles.actionBtn}`}
+            onClick={handleToggleRecommendation}
+          >
+            {isRecVisible ? 'Ocultar sugerencia' : 'Sugerir mejor jugada'}
+          </button>
+        )}
+
+        {isRecVisible && recommendation && (
+          <p className={styles.recommendation}>
+            {summarizeRecommendation(recommendation, inJailCount)}
+          </p>
+        )}
+
+        {!isConnected && (
+          <p className={styles.hint}>Sin conexión con el servidor.</p>
+        )}
+      </div>
     </section>
   );
 }

@@ -167,7 +167,10 @@ export function createSharedMockTransport(
       deliverLocal(packet.messages);
       return;
     }
-    if (packet.type === 'SYNC_RELAY' && packet.targetTabIds.includes(tabId)) {
+    if (
+      packet.type === 'SYNC_RELAY' &&
+      (packet.targetTabIds.includes('*') || packet.targetTabIds.includes(tabId))
+    ) {
       deliverLocal([packet.message]);
     }
   };
@@ -353,31 +356,10 @@ export function createSharedMockTransport(
     }
     deliverLocal(localMessages);
 
-    const broadcasts = captured.filter((m) => m.delivery === 'broadcast');
+    const broadcasts = captured.filter(
+      (m) => m.delivery === 'broadcast' || m.event === 'time.sync_request',
+    );
     publishBroadcasts(broadcasts);
-
-    const syncRequest = captured.find((m) => m.event === 'time.sync_request');
-    if (syncRequest && nextSnapshot.room.syncPendingUserIds.length > 0) {
-      const pendingUsers = new Set(nextSnapshot.room.syncPendingUserIds);
-      const userTabMap = new Map<string, string>();
-      for (const [token, session] of nextSnapshot.sessions) {
-        if (pendingUsers.has(session.userId)) {
-          const ownerTab = persisted.tabSessions[token];
-          if (ownerTab && ownerTab !== tabId) {
-            userTabMap.set(ownerTab, token);
-          }
-        }
-      }
-      const targetTabIds = Array.from(userTabMap.keys());
-      if (targetTabIds.length > 0) {
-        postPacket({
-          type: 'SYNC_RELAY',
-          originTabId: tabId,
-          targetTabIds,
-          message: syncRequest,
-        });
-      }
-    }
   };
 
   return {

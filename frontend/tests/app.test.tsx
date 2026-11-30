@@ -94,9 +94,11 @@ describe('App', () => {
     expect(
       screen.getByRole('heading', { name: /sala de espera/i }),
     ).toBeInTheDocument();
+    const banner = screen.getByRole('banner');
     expect(
-      screen.getByRole('button', { name: /cerrar sesión/i }),
+      within(banner).getByRole('button', { name: /cerrar sesión/i }),
     ).toBeEnabled();
+    expect(within(banner).getByText('ana')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /entrar a la sala/i }));
 

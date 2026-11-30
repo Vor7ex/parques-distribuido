@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react';
+import { SALIDA_NODE } from '../contracts/boardRules';
 import type {
-  DieValue,
   MoveIntent,
   PlayerColor,
   TokenId,
 } from '../contracts/events';
-import type { GameState } from '../state/gameReducer';
-import type { MatchFinishedState } from '../state/gameReducer';
+import type {
+  GameState,
+  InitialRollBannerState,
+  LastDiceRollState,
+  MatchFinishedState,
+} from '../state/gameReducer';
 import { useGameStore } from '../state/gameStore';
 import { BoardSvg } from './BoardSvg';
 import { ConnectionAlerts } from './ConnectionAlerts';
 import { DiceControls } from './DiceControls';
+import { preloadDiceSprites } from './diceAssets';
 import styles from './MatchView.module.css';
 
 const COLOR_LABELS: Record<PlayerColor, string> = {
@@ -27,16 +32,65 @@ const COLOR_DOT_CLASSES: Record<PlayerColor, string> = {
   GREEN: styles.colorGREEN,
 };
 
-function useMatchDiceRolling(
-  pendingDice: readonly [DieValue, DieValue] | null,
+const MEDALLION_CLASSES: Record<PlayerColor, string> = {
+  RED: styles.medallionRED,
+  YELLOW: styles.medallionYELLOW,
+  BLUE: styles.medallionBLUE,
+  GREEN: styles.medallionGREEN,
+};
+
+const ROLL_ANIMATION_MS = 450;
+const TRANSIENT_ROLL_REVEAL_MS = 1600;
+const INITIAL_SUMMARY_HOLD_MS = 2600;
+
+function useInitialWinnerHold(
+  initialRollBanner: InitialRollBannerState | null,
+  isFinished: boolean,
 ): boolean {
-  const [prevDice, setPrevDice] = useState(pendingDice);
+  const winnerSeq =
+    !isFinished && initialRollBanner?.kind === 'WINNER'
+      ? initialRollBanner.seq
+      : null;
+  const [prevSeq, setPrevSeq] = useState<number | null>(winnerSeq);
+  const [activeSeq, setActiveSeq] = useState<number | null>(winnerSeq);
+
+  const seqChanged = winnerSeq !== prevSeq;
+  const effectiveActiveSeq = seqChanged ? winnerSeq : activeSeq;
+
+  if (seqChanged) {
+    setPrevSeq(winnerSeq);
+    setActiveSeq(winnerSeq);
+  }
+
+  useEffect(() => {
+    if (activeSeq === null) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setActiveSeq(null);
+    }, INITIAL_SUMMARY_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [activeSeq]);
+
+  return winnerSeq !== null && effectiveActiveSeq === winnerSeq;
+}
+
+function useMatchDiceRolling(
+  rollTriggerKey: string | number | null,
+  hasDice: boolean,
+): boolean {
+  const [prevKey, setPrevKey] = useState(rollTriggerKey);
   const [rollSeq, setRollSeq] = useState(0);
   const [isRolling, setIsRolling] = useState(false);
 
-  if (pendingDice !== prevDice) {
-    setPrevDice(pendingDice);
-    if (pendingDice !== null) {
+  const keyChanged = rollTriggerKey !== prevKey;
+  const effectiveRolling = keyChanged
+    ? rollTriggerKey !== null && hasDice
+    : isRolling;
+
+  if (keyChanged) {
+    setPrevKey(rollTriggerKey);
+    if (rollTriggerKey !== null && hasDice) {
       setIsRolling(true);
       setRollSeq((seq) => seq + 1);
     } else {
@@ -50,11 +104,45 @@ function useMatchDiceRolling(
     }
     const id = window.setTimeout(() => {
       setIsRolling(false);
-    }, 450);
+    }, ROLL_ANIMATION_MS);
     return () => window.clearTimeout(id);
   }, [isRolling, rollSeq]);
 
-  return isRolling;
+  return effectiveRolling;
+}
+
+function useTransientRollReveal(
+  lastDiceRoll: LastDiceRollState | null,
+  isFinished: boolean,
+): LastDiceRollState | null {
+  const incomingSeq = lastDiceRoll?.seq ?? null;
+  const [prevSeq, setPrevSeq] = useState<number | null>(incomingSeq);
+  const [revealedSeq, setRevealedSeq] = useState<number | null>(null);
+
+  const seqChanged = incomingSeq !== prevSeq;
+  const nextRevealedSeq =
+    !isFinished && incomingSeq !== null ? incomingSeq : null;
+  const activeRevealedSeq = seqChanged ? nextRevealedSeq : revealedSeq;
+
+  if (seqChanged) {
+    setPrevSeq(incomingSeq);
+    setRevealedSeq(nextRevealedSeq);
+  }
+
+  useEffect(() => {
+    if (revealedSeq === null) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setRevealedSeq(null);
+    }, TRANSIENT_ROLL_REVEAL_MS);
+    return () => window.clearTimeout(id);
+  }, [revealedSeq]);
+
+  if (isFinished || !lastDiceRoll || activeRevealedSeq !== lastDiceRoll.seq) {
+    return null;
+  }
+  return lastDiceRoll;
 }
 
 function VictoryCard({
@@ -67,61 +155,62 @@ function VictoryCard({
   const reasonText =
     finished.finishReason === 'DEFAULT_DISCONNECT'
       ? 'Victoria por desconexión de los demás jugadores.'
-      : 'Completó sus 4 fichas en META.';
+      : 'Completó sus 4 fichas en la meta.';
 
   return (
-    <section
-      className={`tactile-card ${styles.victoryCard}`}
-      aria-label="Resultado de la partida"
-    >
-      <h2 className={styles.victoryTitle}>¡Victoria de {finished.winnerName}!</h2>
-      <p className={styles.victoryReason}>{reasonText}</p>
-      <span className={`tactile-badge ${styles.winnerBadge}`}>
-        <span
-          className={`${styles.colorDot} ${COLOR_DOT_CLASSES[finished.winnerColor]}`}
-          aria-hidden="true"
-        />
-        <span>{COLOR_LABELS[finished.winnerColor]}</span>
-      </span>
-      <ul className={styles.summaryList} aria-label="Resumen de jugadores">
-        {finished.summary.map((entry) => (
-          <li key={entry.participant_id} className={styles.summaryRow}>
-            <span>
-              {entry.display_name} ({COLOR_LABELS[entry.color]})
-            </span>
-            <span className={styles.summaryMeta}>
-              {entry.tokens_in_meta}/4 META · {entry.captures_made} capturas
-            </span>
-          </li>
-        ))}
-      </ul>
-      <button
-        type="button"
-        className={`tactile-btn tactile-btn--primary ${styles.backBtn}`}
-        onClick={onBackToLobby}
+    <div className={styles.victoryOverlay}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Resultado de la partida"
+        className={`tactile-card ${styles.victoryCard}`}
       >
-        Volver a la sala
-      </button>
-    </section>
+        <div
+          className={`${styles.victoryMedallion} ${MEDALLION_CLASSES[finished.winnerColor]}`}
+          aria-hidden="true"
+        >
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+        </div>
+        <h2 className={styles.victoryTitle}>¡Victoria de {finished.winnerName}!</h2>
+        <span className={`tactile-badge ${styles.winnerBadge}`}>
+          <span
+            className={`${styles.colorDot} ${COLOR_DOT_CLASSES[finished.winnerColor]}`}
+            aria-hidden="true"
+          />
+          <span>{COLOR_LABELS[finished.winnerColor]}</span>
+        </span>
+        <p className={styles.victoryReason}>{reasonText}</p>
+        <button
+          type="button"
+          className={`tactile-btn tactile-btn--primary ${styles.backBtn}`}
+          onClick={onBackToLobby}
+        >
+          Volver a la sala
+        </button>
+      </section>
+    </div>
   );
 }
 
-function resolveMatchDerivedState(
-  state: GameState,
-  jailSingleState: { turnKey: string; active: boolean },
-) {
+function resolveMatchDerivedState(state: GameState) {
   const { match, room, recommendation, session } = state;
   const localParticipantId = session ? session.userId : null;
-  const diceLabel = match.pendingDice
-    ? `${match.pendingDice[0]}-${match.pendingDice[1]}`
-    : '';
-  const turnKey = [
-    match.activeParticipantId || '',
-    match.turnPhase || '',
-    diceLabel,
-  ].join('|');
-  const jailSingleMoveActive =
-    jailSingleState.turnKey === turnKey && jailSingleState.active;
   const activeParticipant = room.participants.find(
     (p) => p.participant_id === match.activeParticipantId,
   );
@@ -131,22 +220,26 @@ function resolveMatchDerivedState(
   const localTokens = match.tokens.filter(
     (token) => token.participant_id === localParticipantId,
   );
-  const isPair = Boolean(
-    match.pendingDice && match.pendingDice[0] === match.pendingDice[1],
-  );
-  const jailSingleMoveDie =
-    jailSingleMoveActive && isPair && match.pendingDice
-      ? match.pendingDice[0]
-      : null;
   const isLocalTurn =
     localParticipantId !== null &&
     localParticipantId === match.activeParticipantId;
   const recommendedMoves: MoveIntent[] | undefined =
     isLocalTurn && recommendation
-      ? recommendation.suggested_moves.map((step) => ({
-          token_id: step.token_id,
-          to_node_id: step.to_node_id,
-        }))
+      ? recommendation.action_kind === 'JAIL_EXIT_ALL'
+        ? localTokens
+            .filter((t) => t.steps_from_salida < 0)
+            .map((t) => ({
+              token_id: t.token_id,
+              to_node_id:
+                recommendation.suggested_moves[0]?.to_node_id ??
+                (match.activeColor
+                  ? SALIDA_NODE[match.activeColor]
+                  : t.node_id),
+            }))
+        : recommendation.suggested_moves.map((step) => ({
+            token_id: step.token_id,
+            to_node_id: step.to_node_id,
+          }))
       : undefined;
   const activeMatchFields = match.finished
     ? {
@@ -166,11 +259,9 @@ function resolveMatchDerivedState(
 
   return {
     localParticipantId,
-    turnKey,
-    jailSingleMoveActive,
+    isLocalTurn,
     activeParticipantName,
     localTokens,
-    jailSingleMoveDie,
     recommendedMoves,
     activeMatchFields,
   };
@@ -178,23 +269,63 @@ function resolveMatchDerivedState(
 
 export function MatchView() {
   const { state, sendEvent, dismissMatch } = useGameStore();
+
+  useEffect(() => {
+    preloadDiceSprites();
+  }, []);
   const isConnected = state.connectionStatus === 'connected';
   const { match, room, recommendation, clockOffsetMs, lastError } = state;
-  const [jailSingleState, setJailSingleState] = useState({
-    turnKey: '',
-    active: false,
-  });
+  const [shownRecommendationId, setShownRecommendationId] = useState<
+    string | null
+  >(null);
 
-  const derived = resolveMatchDerivedState(state, jailSingleState);
-  const isDiceRolling = useMatchDiceRolling(derived.activeMatchFields.pendingDice);
+  const derived = resolveMatchDerivedState(state);
+  const isRecommendationVisible = Boolean(
+    !match.finished &&
+      derived.isLocalTurn &&
+      match.turnPhase === 'WAIT_ACTION' &&
+      recommendation &&
+      shownRecommendationId === recommendation.recommendation_id,
+  );
+  const revealedRoll = useTransientRollReveal(
+    match.lastDiceRoll,
+    Boolean(match.finished),
+  );
+  const displayedDice = match.finished
+    ? null
+    : (match.pendingDice ?? revealedRoll?.dice ?? null);
+  const diceOverlayColor = match.pendingDice
+    ? derived.activeMatchFields.activeColor
+    : (revealedRoll?.color ?? derived.activeMatchFields.activeColor);
+  const rollTriggerKey = match.finished
+    ? null
+    : (match.lastDiceRoll?.seq ??
+      (derived.activeMatchFields.pendingDice
+        ? `${derived.activeMatchFields.pendingDice[0]}-${derived.activeMatchFields.pendingDice[1]}`
+        : null));
+  const isDiceRolling = useMatchDiceRolling(
+    rollTriggerKey,
+    displayedDice !== null,
+  );
+  const isWinnerHoldActive = useInitialWinnerHold(
+    match.initialRollBanner,
+    Boolean(match.finished),
+  );
+  const visibleInitialBanner: InitialRollBannerState | null =
+    !match.finished && match.initialRollBanner
+      ? match.initialRollBanner.kind === 'TIE' &&
+        match.turnPhase === 'WAIT_INITIAL_ROLL'
+        ? match.initialRollBanner
+        : match.initialRollBanner.kind === 'WINNER' && isWinnerHoldActive
+          ? match.initialRollBanner
+          : null
+      : null;
 
   const handleMoveTokens = (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => {
-    setJailSingleState({ turnKey: derived.turnKey, active: false });
     sendEvent('match.move_token', { moves });
   };
 
   const handleJailSingleMove = (move: MoveIntent) => {
-    setJailSingleState({ turnKey: derived.turnKey, active: false });
     sendEvent('match.jail_choice', {
       choice: 'EXIT_ONE_AND_MOVE',
       move,
@@ -219,56 +350,56 @@ export function MatchView() {
           activeColor={derived.activeMatchFields.activeColor}
           turnPhase={derived.activeMatchFields.turnPhase}
           pendingDice={derived.activeMatchFields.pendingDice}
-          recommendedMoves={derived.recommendedMoves}
-          jailSingleMoveDie={derived.jailSingleMoveDie}
-          diceOverlay={derived.activeMatchFields.diceOverlay}
+          recommendedMoves={
+            isRecommendationVisible ? derived.recommendedMoves : undefined
+          }
+          lastMovedTokens={match.finished ? undefined : match.lastMovedTokens}
+          diceOverlay={displayedDice}
+          diceOverlayColor={diceOverlayColor}
           isDiceRolling={isDiceRolling}
           onMoveTokens={handleMoveTokens}
+          onJailExitAll={() =>
+            sendEvent('match.jail_choice', { choice: 'EXIT_ALL' })
+          }
           onJailSingleMove={handleJailSingleMove}
           onCrownToken={handleCrownToken}
         />
         <div className={styles.sidebar}>
-          {match.finished ? (
-            <VictoryCard
-              finished={match.finished}
-              onBackToLobby={dismissMatch}
-            />
-          ) : (
-            <DiceControls
-              isConnected={isConnected}
-              localParticipantId={derived.localParticipantId}
-              activeParticipantId={match.activeParticipantId}
-              activeParticipantName={derived.activeParticipantName}
-              turnPhase={match.turnPhase}
-              turnDeadlineMs={match.turnDeadlineMs}
-              clockOffsetMs={clockOffsetMs}
-              pendingDice={match.pendingDice}
-              consecutivePairs={match.consecutivePairs}
-              jailAttemptsLeft={match.jailAttemptsLeft}
-              pendingInitialIds={match.pendingInitialIds}
-              initialRolls={match.initialRolls}
-              participants={room.participants}
-              localTokens={derived.localTokens}
-              jailSingleMoveActive={derived.jailSingleMoveActive}
-              isRolling={isDiceRolling}
-              recommendation={recommendation}
-              onRollInitial={() => sendEvent('match.roll_initial', {})}
-              onRollDice={() => sendEvent('match.roll_dice', {})}
-              onJailExitAll={() =>
-                sendEvent('match.jail_choice', { choice: 'EXIT_ALL' })
-              }
-              onToggleJailSingleMove={() =>
-                setJailSingleState((prev) => ({
-                  turnKey: derived.turnKey,
-                  active:
-                    prev.turnKey === derived.turnKey ? !prev.active : true,
-                }))
-              }
-              onCrownToken={handleCrownToken}
-            />
-          )}
+          <DiceControls
+            isConnected={isConnected && !match.finished}
+            localParticipantId={derived.localParticipantId}
+            activeParticipantId={match.activeParticipantId}
+            activeParticipantName={derived.activeParticipantName}
+            turnPhase={match.turnPhase}
+            turnDeadlineMs={match.finished ? null : match.turnDeadlineMs}
+            clockOffsetMs={clockOffsetMs}
+            pendingDice={displayedDice}
+            consecutivePairs={match.consecutivePairs}
+            jailAttemptsLeft={match.jailAttemptsLeft}
+            pendingInitialIds={match.pendingInitialIds}
+            initialRolls={match.initialRolls}
+            initialRollBanner={visibleInitialBanner}
+            showInitialSummary={isWinnerHoldActive}
+            participants={room.participants}
+            localTokens={derived.localTokens}
+            isRolling={isDiceRolling}
+            recommendation={recommendation}
+            recommendationVisible={isRecommendationVisible}
+            onToggleRecommendation={() =>
+              setShownRecommendationId((prev) =>
+                !recommendation || prev === recommendation.recommendation_id
+                  ? null
+                  : recommendation.recommendation_id,
+              )
+            }
+            onRollInitial={() => sendEvent('match.roll_initial', {})}
+            onRollDice={() => sendEvent('match.roll_dice', {})}
+          />
         </div>
       </div>
+      {match.finished && (
+        <VictoryCard finished={match.finished} onBackToLobby={dismissMatch} />
+      )}
     </div>
   );
 }

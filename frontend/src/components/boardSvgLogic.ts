@@ -546,6 +546,7 @@ export function resolveCommitOutcome(
   localParticipantId: string | null,
   stagedMove: StagedSplitMove | null,
   jailSingleMoveDie: DieValue | null | undefined,
+  canExitOneFromJail = false,
 ): CommitOutcome {
   if (jailSingleMoveDie != null) {
     return {
@@ -565,12 +566,13 @@ export function resolveCommitOutcome(
   if (
     target.usesBothDice ||
     target.remainingDie === null ||
-    !canAnyOtherTokenAdvance(
+    (!canAnyOtherTokenAdvance(
       tokens,
       localParticipantId,
       token.token_id,
       target.remainingDie,
-    )
+    ) &&
+      !canExitOneFromJail)
   ) {
     return {
       kind: 'MOVE',

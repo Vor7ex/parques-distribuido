@@ -171,8 +171,12 @@ function MetaCellExtras() {
 
 export function BoardBaseLayer({
   recommendedTargetIds,
+  lastMoveFromIds,
+  lastMoveToIds,
 }: {
   recommendedTargetIds: ReadonlySet<NodeId>;
+  lastMoveFromIds?: ReadonlySet<NodeId>;
+  lastMoveToIds?: ReadonlySet<NodeId>;
 }) {
   return (
     <g>
@@ -205,6 +209,8 @@ export function BoardBaseLayer({
       })}
       {BOARD_NODES.map((node) => {
         const isRecommended = recommendedTargetIds.has(node.nodeId);
+        const isLastFrom = lastMoveFromIds?.has(node.nodeId) ?? false;
+        const isLastTo = lastMoveToIds?.has(node.nodeId) ?? false;
         const wedgePath = getCornerWedgePath(node);
         if (wedgePath) {
           return (
@@ -213,6 +219,8 @@ export function BoardBaseLayer({
               data-node-id={node.nodeId}
               data-node-kind={node.kind}
               data-recommended-target={isRecommended ? 'true' : undefined}
+              data-last-move-from={isLastFrom ? 'true' : undefined}
+              data-last-move-to={isLastTo ? 'true' : undefined}
             >
               <path
                 d={wedgePath}
@@ -235,6 +243,8 @@ export function BoardBaseLayer({
             data-node-id={node.nodeId}
             data-node-kind={node.kind}
             data-recommended-target={isRecommended ? 'true' : undefined}
+            data-last-move-from={isLastFrom ? 'true' : undefined}
+            data-last-move-to={isLastTo ? 'true' : undefined}
             transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg})`}
           >
             {node.kind === 'JAIL' ? (
@@ -287,11 +297,192 @@ export function BoardBaseLayer({
   );
 }
 
+function BoardNodeOverlayShape({
+  node,
+  fill,
+  fillOpacity,
+  stroke,
+  strokeWidth,
+  strokeDasharray,
+  className,
+  dataAttr,
+}: {
+  node: BoardNodeLayout;
+  fill: string;
+  fillOpacity: number;
+  stroke: string;
+  strokeWidth: number;
+  strokeDasharray?: string;
+  className?: string;
+  dataAttr?: Record<string, string>;
+}) {
+  const wedgePath = getCornerWedgePath(node);
+  if (wedgePath) {
+    return (
+      <path
+        {...dataAttr}
+        className={className}
+        d={wedgePath}
+        fill={fill}
+        fillOpacity={fillOpacity}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeDasharray={strokeDasharray}
+        strokeLinejoin="round"
+      />
+    );
+  }
+  if (node.kind === 'JAIL') {
+    const jailRot = node.ownerColor
+      ? (JAIL_ROTATION_DEG[node.ownerColor] ?? 0)
+      : 0;
+    return (
+      <path
+        {...dataAttr}
+        className={className}
+        d={buildJailPath(node.width / 2, 60, 20)}
+        transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg + jailRot})`}
+        fill={fill}
+        fillOpacity={fillOpacity}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeDasharray={strokeDasharray}
+      />
+    );
+  }
+  const rx = node.kind === 'META' ? 28 : 2;
+  return (
+    <rect
+      {...dataAttr}
+      className={className}
+      x={-node.width / 2}
+      y={-node.height / 2}
+      width={node.width}
+      height={node.height}
+      rx={rx}
+      fill={fill}
+      fillOpacity={fillOpacity}
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeDasharray={strokeDasharray}
+      transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg})`}
+    />
+  );
+}
+
+export function LastMoveCellsOverlay({
+  fromIds,
+  toIds,
+}: {
+  fromIds: ReadonlySet<NodeId>;
+  toIds: ReadonlySet<NodeId>;
+}) {
+  const uniqueIds = Array.from(new Set<NodeId>([...fromIds, ...toIds]));
+  if (uniqueIds.length === 0) {
+    return null;
+  }
+  return (
+    <g pointerEvents="none">
+      {uniqueIds.map((nodeId) => {
+        const node = BOARD_LAYOUT[nodeId];
+        if (!node) {
+          return null;
+        }
+        const isDest = toIds.has(nodeId);
+        return (
+          <BoardNodeOverlayShape
+            key={nodeId}
+            node={node}
+            fill="#0ea5e9"
+            fillOpacity={isDest ? 0.24 : 0.12}
+            stroke="#0284c7"
+            strokeWidth={isDest ? 2.8 : 2}
+            strokeDasharray={isDest ? undefined : '5 3'}
+          />
+        );
+      })}
+    </g>
+  );
+}
+
+export function RecommendedCellsOverlay({
+  recommendedIds,
+}: {
+  recommendedIds: ReadonlySet<NodeId>;
+}) {
+  if (recommendedIds.size === 0) {
+    return null;
+  }
+  return (
+    <g pointerEvents="none">
+      {Array.from(recommendedIds).map((nodeId) => {
+        const node = BOARD_LAYOUT[nodeId];
+        if (!node) {
+          return null;
+        }
+        return (
+          <BoardNodeOverlayShape
+            key={nodeId}
+            node={node}
+            className={styles.targetPulse}
+            fill="#f59e0b"
+            fillOpacity={0.36}
+            stroke="#d97706"
+            strokeWidth={3.2}
+            strokeDasharray="5 3"
+            dataAttr={{
+              'data-recommended-overlay': 'true',
+              'data-node-id': nodeId,
+            }}
+          />
+        );
+      })}
+    </g>
+  );
+}
+
+function TokenOutlineShape({
+  radius,
+  depthY,
+  outset,
+  stroke,
+  strokeWidth,
+  strokeDasharray,
+  isPrimaryOutline = true,
+}: {
+  radius: number;
+  depthY: number;
+  outset: number;
+  stroke: string;
+  strokeWidth: number;
+  strokeDasharray?: string;
+  isPrimaryOutline?: boolean;
+}) {
+  const outlineRadius = radius + outset;
+  return (
+    <rect
+      data-token-outline={isPrimaryOutline ? 'true' : undefined}
+      x={-outlineRadius}
+      y={-outlineRadius}
+      width={outlineRadius * 2}
+      height={outlineRadius * 2 + depthY}
+      rx={outlineRadius}
+      ry={outlineRadius}
+      fill="none"
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeDasharray={strokeDasharray}
+      pointerEvents="none"
+    />
+  );
+}
+
 export function TokenPieceVisual({
   token,
   radius,
   isSelected,
   isRecommended,
+  isLastMoved = false,
   isStaged,
   isDragging,
 }: {
@@ -299,36 +490,65 @@ export function TokenPieceVisual({
   radius: number;
   isSelected: boolean;
   isRecommended: boolean;
+  isLastMoved?: boolean;
   isStaged: boolean;
   isDragging: boolean;
 }) {
   const palette = COLOR_PALETTES[token.color];
+  const depthY = isDragging ? 5 : 2.5;
   return (
     <g>
+      {isLastMoved && !isSelected && !isStaged && (
+        <>
+          <TokenOutlineShape
+            radius={radius}
+            depthY={depthY}
+            outset={1.9}
+            stroke="#ffffff"
+            strokeWidth={2}
+            isPrimaryOutline={false}
+          />
+          <TokenOutlineShape
+            radius={radius}
+            depthY={depthY}
+            outset={3}
+            stroke="#0284c7"
+            strokeWidth={2.4}
+          />
+        </>
+      )}
       {isRecommended && (
-        <circle
-          cx={0}
-          cy={0}
-          r={radius + 5}
-          fill="none"
+        <TokenOutlineShape
+          radius={radius}
+          depthY={depthY}
+          outset={3.8}
           stroke="#d97706"
-          strokeWidth={2.5}
+          strokeWidth={2.4}
           strokeDasharray="4 3"
         />
       )}
       {(isSelected || isStaged) && (
-        <circle
-          cx={0}
-          cy={0}
-          r={radius + 4}
-          fill="none"
-          stroke={isStaged ? '#0d9488' : '#1e1915'}
-          strokeWidth={2.6}
-        />
+        <>
+          <TokenOutlineShape
+            radius={radius}
+            depthY={depthY}
+            outset={2}
+            stroke="#ffffff"
+            strokeWidth={2.2}
+            isPrimaryOutline={false}
+          />
+          <TokenOutlineShape
+            radius={radius}
+            depthY={depthY}
+            outset={3.2}
+            stroke={isStaged ? '#0d9488' : '#f59e0b'}
+            strokeWidth={2.5}
+          />
+        </>
       )}
       <circle
         cx={0}
-        cy={isDragging ? 5 : 2.5}
+        cy={depthY}
         r={radius}
         fill={palette.side}
         stroke="#1e1915"
@@ -359,6 +579,7 @@ export function BoardTokenItem({
   turnPhase,
   isSelected,
   isRecommended,
+  isLastMoved = false,
   isStaged,
   isDraggingThis,
   onPointerDown,
@@ -369,6 +590,7 @@ export function BoardTokenItem({
   turnPhase: TurnPhase | null;
   isSelected: boolean;
   isRecommended: boolean;
+  isLastMoved?: boolean;
   isStaged: boolean;
   isDraggingThis: boolean;
   onPointerDown: (
@@ -395,6 +617,7 @@ export function BoardTokenItem({
       data-token-node={effectiveNode}
       data-token-selected={isSelected ? 'true' : 'false'}
       data-token-recommended={isRecommended ? 'true' : 'false'}
+      data-last-moved={isLastMoved ? 'true' : undefined}
       data-token-staged={isStaged ? 'true' : undefined}
       className={className}
       pointerEvents={interactive ? 'auto' : 'none'}
@@ -437,8 +660,60 @@ export function BoardTokenItem({
         radius={radius}
         isSelected={isSelected}
         isRecommended={isRecommended}
+        isLastMoved={isLastMoved}
         isStaged={isStaged}
         isDragging={isDraggingThis}
+      />
+    </g>
+  );
+}
+
+export function JailExitOverlayLayer({
+  jailNodeId,
+  onJailExitAll,
+}: {
+  jailNodeId: NodeId | null;
+  onJailExitAll?: () => void;
+}) {
+  if (!jailNodeId || !onJailExitAll) {
+    return null;
+  }
+  const node = BOARD_LAYOUT[jailNodeId];
+  if (!node || node.kind !== 'JAIL') {
+    return null;
+  }
+  const jailRot = node.ownerColor
+    ? (JAIL_ROTATION_DEG[node.ownerColor] ?? 0)
+    : 0;
+  const innerHalf = node.width / 2 - 16;
+
+  return (
+    <g
+      data-jail-exit-target="true"
+      data-node-id={jailNodeId}
+      className={styles.targetInteractive}
+      role="button"
+      tabIndex={0}
+      aria-label="Sacar fichas de la cárcel"
+      transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg + jailRot})`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onJailExitAll();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onJailExitAll();
+        }
+      }}
+    >
+      <path
+        className={styles.targetPulse}
+        d={buildJailPath(innerHalf, 60, 12)}
+        fill="#f59e0b"
+        fillOpacity={0.22}
+        stroke="#b45309"
+        strokeWidth={3.2}
       />
     </g>
   );

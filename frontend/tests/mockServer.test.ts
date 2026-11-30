@@ -6,7 +6,7 @@ import {
   type DieValue,
   type ServerToClientEnvelope,
 } from '../src/contracts/events';
-import { createMockServer } from '../src/services/mockServer';
+import { createMockEngine } from '../src/services/mockServer';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 ajv.addSchema(eventsSchema);
@@ -19,7 +19,7 @@ function createTestHarness(diceSequence: Array<[DieValue, DieValue]> = []) {
   let timeMs = 1795980000000;
   let rollIndex = 0;
 
-  const server = createMockServer({
+  const server = createMockEngine({
     now: () => {
       timeMs += 25;
       return timeMs;
@@ -288,6 +288,13 @@ describe('services/mockServer (T016)', () => {
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: token }));
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: token }));
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: token },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: token }));
 
     const invalidPhase = messages.find(
@@ -323,13 +330,16 @@ describe('services/mockServer (T016)', () => {
     expect(jailExitUpdate?.payload.action_kind).toBe('JAIL_EXIT_ALL');
     expect(jailExitUpdate?.payload.moved_tokens).toHaveLength(4);
 
-    const recommendation = messages.find(
+    const recommendations = messages.filter(
       (m): m is Extract<ServerToClientEnvelope, { event: 'match.move_recommendation' }> =>
         m.event === 'match.move_recommendation',
     );
-    expect(recommendation?.delivery).toBe('unicast');
-    expect(recommendation?.payload.action_kind).toBe('MOVE_SUM');
-    expect(recommendation?.payload.justification.length).toBeGreaterThan(0);
+    expect(recommendations.length).toBeGreaterThanOrEqual(2);
+    expect(recommendations[0]?.payload.action_kind).toBe('JAIL_EXIT_ALL');
+    const lastRecommendation = recommendations[recommendations.length - 1];
+    expect(lastRecommendation?.delivery).toBe('unicast');
+    expect(lastRecommendation?.payload.action_kind).toBe('MOVE_SUM');
+    expect(lastRecommendation?.payload.justification.length).toBeGreaterThan(0);
   });
 
   it('returns unicast stats with zero-history safe defaults and USER_NOT_FOUND error', () => {
@@ -561,6 +571,13 @@ describe('services/mockServer (T016)', () => {
 
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenAna },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
 
@@ -633,6 +650,13 @@ describe('services/mockServer (T016)', () => {
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenAna },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
 
     server.send(
@@ -758,6 +782,13 @@ describe('services/mockServer (T016)', () => {
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
 
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenAna },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
     server.send(
       buildClientEnvelope(
@@ -776,6 +807,13 @@ describe('services/mockServer (T016)', () => {
     );
 
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenLuis },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
     server.send(
       buildClientEnvelope(
@@ -875,6 +913,13 @@ describe('services/mockServer (T016)', () => {
     server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
 
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenAna },
+      ),
+    );
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
     server.send(
       buildClientEnvelope(
@@ -893,6 +938,13 @@ describe('services/mockServer (T016)', () => {
     );
 
     server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenLuis }));
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenLuis },
+      ),
+    );
     const luisJailExit = [...messages]
       .reverse()
       .find(
@@ -932,5 +984,63 @@ describe('services/mockServer (T016)', () => {
       sent_from_node_id: 'TRACK_23',
       sent_to_node_id: 'JAIL_YELLOW',
     });
+  });
+
+  it('recommends MOVE_SPLIT on [5, 2] when splitting reaches safe cells across two tokens', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 2],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(
+        buildClientEnvelope('auth.register', { username, password: 'secret-password' }),
+      );
+      server.send(
+        buildClientEnvelope('auth.login', { username, password: 'secret-password' }),
+      );
+      const auth = [...messages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+      return auth!.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    )!;
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    const snap = server.getSnapshot();
+    snap.room.participants[0].tokens[0] = { tokenId: 0, color: 'RED', nodeId: 'TRACK_02', stepsFromSalida: 2 };
+    snap.room.participants[0].tokens[1] = { tokenId: 1, color: 'RED', nodeId: 'TRACK_10', stepsFromSalida: 10 };
+    server.restoreSnapshot(snap);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    const rec = [...messages]
+      .reverse()
+      .find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.move_recommendation' }> =>
+          m.event === 'match.move_recommendation',
+      );
+    expect(rec?.payload.action_kind).toBe('MOVE_SPLIT');
+    expect(rec?.payload.suggested_moves.map((s) => [s.token_id, s.steps, s.to_node_id])).toEqual([
+      [0, 5, 'TRACK_07'],
+      [1, 2, 'TRACK_12'],
+    ]);
   });
 });
