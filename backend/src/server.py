@@ -1,0 +1,163 @@
+"""Multi-threaded TCP WebSocket server entrypoint and accept loop (T012)."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import logging
+import socket
+import threading
+from pathlib import Path
+
+from src.config import ServerConfig
+from src.network.client_thread import ClientThread, ConnectionRegistry
+from src.network.dispatcher import EventDispatcher
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class ParquesServer:
+    """Authoritative TCP server spawning one ClientThread per accepted WebSocket."""
+
+    def __init__(
+        self,
+        config: ServerConfig,
+        dispatcher: EventDispatcher,
+        registry: ConnectionRegistry | None = None,
+        *,
+        ping_interval: float | None = 20.0,
+        close_timeout: float = 1.0,
+    ) -> None:
+        self.config = config
+        self.registry = registry or ConnectionRegistry()
+        self.dispatcher = dispatcher
+        self._ping_interval = ping_interval
+        self._close_timeout = close_timeout
+
+        self._server_sock: socket.socket | None = None
+        self._accept_thread: threading.Thread | None = None
+        self._workers: list[ClientThread] = []
+        self._workers_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._running = False
+        self.port: int = config.port
+
+    def start(self) -> None:
+        """Bind TCP socket, begin listening, and start the background accept loop."""
+        if self._running:
+            return
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((self.config.host, self.config.port))
+        sock.listen(16)
+        sock.settimeout(0.5)
+
+        self._server_sock = sock
+        self.port = sock.getsockname()[1]
+        self._stop_event.clear()
+        self._running = True
+
+        self._accept_thread = threading.Thread(
+            target=self._accept_loop,
+            name="parques-accept-loop",
+            daemon=True,
+        )
+        self._accept_thread.start()
+        _LOGGER.info("ParquesServer listening on %s:%s", self.config.host, self.port)
+
+    def _accept_loop(self) -> None:
+        assert self._server_sock is not None
+        while self._running and not self._stop_event.is_set():
+            try:
+                client_sock, _addr = self._server_sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+
+            worker = ClientThread(
+                sock=client_sock,
+                registry=self.registry,
+                on_message=self.dispatcher.dispatch,
+                on_disconnect=self.dispatcher.handle_disconnect,
+                ping_interval=self._ping_interval,
+                close_timeout=self._close_timeout,
+            )
+            with self._workers_lock:
+                self._workers = [w for w in self._workers if w.is_alive()]
+                self._workers.append(worker)
+            worker.start()
+
+    def serve_forever(self) -> None:
+        """Start the server if needed and block until shutdown is requested."""
+        self.start()
+        try:
+            while not self._stop_event.wait(timeout=0.5):
+                continue
+        except KeyboardInterrupt:
+            _LOGGER.info("Shutdown signal received")
+        finally:
+            self.shutdown()
+
+    def shutdown(self) -> None:
+        """Stop accepting connections, close active sockets, and join worker threads."""
+        self._running = False
+        self._stop_event.set()
+
+        if self._server_sock is not None:
+            with contextlib.suppress(OSError):
+                self._server_sock.close()
+            self._server_sock = None
+
+        self.registry.close_all()
+
+        if self._accept_thread is not None and self._accept_thread.is_alive():
+            self._accept_thread.join(timeout=2.0)
+
+        with self._workers_lock:
+            workers = list(self._workers)
+            self._workers.clear()
+        for worker in workers:
+            if worker.is_alive():
+                worker.join(timeout=2.0)
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Build CLI argument parser aligned with quickstart.md."""
+    defaults = ServerConfig.from_env()
+    parser = argparse.ArgumentParser(description="Sistema de Parqués Distribuido Server")
+    parser.add_argument("--host", default=defaults.host, help="Bind host address")
+    parser.add_argument("--port", type=int, default=defaults.port, help="TCP listen port")
+    parser.add_argument(
+        "--db-path",
+        type=Path,
+        default=defaults.db_path,
+        help="Path to SQLite database file",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for launching ParquesServer."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    args = build_arg_parser().parse_args(argv)
+    defaults = ServerConfig.from_env()
+    config = ServerConfig(
+        host=args.host,
+        port=args.port,
+        db_path=args.db_path,
+        turn_timeout_seconds=defaults.turn_timeout_seconds,
+        berkeley_timeout_ms=defaults.berkeley_timeout_ms,
+    )
+    registry = ConnectionRegistry()
+    dispatcher = EventDispatcher(registry)
+    server = ParquesServer(config=config, dispatcher=dispatcher, registry=registry)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

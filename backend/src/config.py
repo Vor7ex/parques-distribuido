@@ -22,8 +22,8 @@ class ServerConfig:
     def __post_init__(self) -> None:
         if not self.host.strip():
             raise ValueError("host cannot be empty")
-        if not (1 <= self.port <= 65535):
-            raise ValueError("port must be between 1 and 65535")
+        if not (0 <= self.port <= 65535):
+            raise ValueError("port must be between 0 and 65535")
         if self.turn_timeout_seconds <= 0:
             raise ValueError("turn_timeout_seconds must be positive")
         if self.berkeley_timeout_ms <= 0:
