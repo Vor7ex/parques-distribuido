@@ -132,7 +132,7 @@ class SQLiteUserRepository(_SQLiteBase, UserRepository):
         try:
             with self._open_connection() as conn:
                 existing = conn.execute(
-                    "SELECT 1 FROM player_accounts WHERE LOWER(username) = LOWER(?)",
+                    "SELECT 1 FROM player_accounts WHERE username = ?",
                     (account.username,),
                 ).fetchone()
                 if existing is not None:
@@ -177,7 +177,7 @@ class SQLiteUserRepository(_SQLiteBase, UserRepository):
                 SELECT user_id, username, password_hash, password_salt,
                        matches_played, matches_won, created_at_ms
                 FROM player_accounts
-                WHERE LOWER(username) = LOWER(?)
+                WHERE username = ?
                 """,
                 (cleaned,),
             ).fetchone()

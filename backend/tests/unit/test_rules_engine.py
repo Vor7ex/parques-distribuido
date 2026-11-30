@@ -642,3 +642,65 @@ def test_crowning_fourth_token_on_three_pairs_wins_match() -> None:
     assert room.status is RoomStatus.FINISHED
     assert p1.tokens[3].node_id == "META"
     assert p1.tokens[3].is_finished is True
+
+
+def test_roll_dice_no_legal_moves_does_not_leak_next_player_jail_attempts() -> None:
+    """When <4 tokens are in jail and roll has no legal move, outcome keeps actor's jail_attempts_left."""
+    engine = RulesEngine(rng=_ScriptedRng([4, 5]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1 = _get_participant(room, "p1")
+    p1.tokens[0].node_id = "HOME_RED_6"
+    p1.tokens[0].steps_from_salida = 70
+    room.jail_attempts_left = 1
+
+    outcome = engine.roll_dice(room, "p1")
+
+    assert outcome.has_legal_moves is False
+    assert outcome.next_participant_id == "p2"
+    assert outcome.turn_reason == "NO_LEGAL_MOVES"
+    assert outcome.jail_attempts_left == 1
+    assert room.jail_attempts_left == 3  # p2 still has all 4 tokens in jail
+
+
+def test_advance_turn_without_connected_participants_is_atomic() -> None:
+    """Failing to advance turn when no connected participants remain leaves room state untouched."""
+    engine = RulesEngine()
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    room.pending_dice = (3, 4)
+    room.consecutive_pairs = 2
+    room.turn_phase = TurnPhase.WAIT_ACTION
+    room.active_turn_index = 0
+    room.jail_attempts_left = 1
+    for participant in room.participants:
+        participant.connection_status = "DISCONNECTED"
+
+    with pytest.raises(DomainError) as exc_info:
+        engine.advance_turn_after_disconnect(room)
+
+    assert exc_info.value.code is ErrorCode.INVALID_PHASE
+    assert room.pending_dice == (3, 4)
+    assert room.consecutive_pairs == 2
+    assert room.turn_phase is TurnPhase.WAIT_ACTION
+    assert room.active_turn_index == 0
+    assert room.jail_attempts_left == 1
+
+
+def test_clear_match_state_discards_initial_roll_state() -> None:
+    """clear_match_state removes cached initial-roll tie-break state for the room."""
+    engine = RulesEngine(rng=_ScriptedRng([3, 3, 2, 4]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)],
+        status=RoomStatus.INITIAL_ROLL,
+        turn_phase=TurnPhase.WAIT_INITIAL_ROLL,
+    )
+    engine.initialize_match_state(room)
+    outcome = engine.roll_initial(room, "p1")
+    assert outcome.winner_participant_id is None
+    assert id(room) in engine._initial_states
+
+    engine.clear_match_state(room)
+    assert id(room) not in engine._initial_states

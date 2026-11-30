@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from threading import RLock
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import jsonschema
 
+from src.domain.clock import now_ms
 from src.domain.enums import ErrorCode, RoomStatus
 from src.domain.exceptions import DomainError
 from src.network.client_thread import ConnectionRegistry
@@ -152,7 +152,7 @@ class EventDispatcher:
         envelope: dict[str, Any] = {
             "event": event,
             "delivery": delivery,
-            "timestamp_ms": time.time_ns() // 1_000_000,
+            "timestamp_ms": now_ms(),
             "request_id": request_id,
             "payload": payload,
         }

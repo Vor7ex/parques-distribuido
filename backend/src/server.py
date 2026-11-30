@@ -8,6 +8,7 @@ import logging
 import socket
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from src.config import ServerConfig
@@ -62,10 +63,14 @@ class ParquesServer:
             return
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.config.host, self.config.port))
-        sock.listen(16)
-        sock.settimeout(0.5)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((self.config.host, self.config.port))
+            sock.listen(16)
+            sock.settimeout(0.5)
+        except Exception:
+            sock.close()
+            raise
 
         self._server_sock = sock
         self.port = sock.getsockname()[1]
@@ -119,8 +124,10 @@ class ParquesServer:
         self._running = False
         self._stop_event.set()
         if self._on_shutdown is not None:
-            with contextlib.suppress(Exception):
+            try:
                 self._on_shutdown()
+            except Exception:
+                _LOGGER.exception("Error while executing server shutdown callback")
 
         if self._server_sock is not None:
             with contextlib.suppress(OSError):
@@ -200,12 +207,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = build_arg_parser().parse_args(argv)
     defaults = ServerConfig.from_env()
-    config = ServerConfig(
+    config = replace(
+        defaults,
         host=args.host,
         port=args.port,
         db_path=args.db_path,
-        turn_timeout_seconds=defaults.turn_timeout_seconds,
-        berkeley_timeout_ms=defaults.berkeley_timeout_ms,
     )
     server = create_server(config)
     server.serve_forever()

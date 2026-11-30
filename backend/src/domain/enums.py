@@ -12,6 +12,12 @@ class PlayerColor(StrEnum):
     GREEN = "GREEN"
 
 
+PLAYER_COLOR_ORDER: tuple[PlayerColor, ...] = tuple(PlayerColor)
+PLAYER_COLOR_TURN_INDEX: dict[PlayerColor, int] = {
+    color: idx for idx, color in enumerate(PLAYER_COLOR_ORDER)
+}
+
+
 class RoomStatus(StrEnum):
     """Lifecycle states of the singleton global game room."""
 

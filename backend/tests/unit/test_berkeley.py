@@ -116,3 +116,32 @@ def test_berkeley_applies_offsets_to_sessions_and_game_room() -> None:
     assert sessions["s2"].clock_offset_ms == result.client_offsets_ms["s2"]
     assert room.synced_epoch_offset_ms == result.server_offset_ms
     assert room.started_at_ms == result.synced_epoch_ms
+
+
+def test_berkeley_cancel_round_and_clear_discard_pending_rounds() -> None:
+    """cancel_round and clear discard active rounds so late samples/finalizations are rejected."""
+    coord = BerkeleyCoordinator(timeout_ms=1_500)
+    r1 = coord.start_round(["s1", "s2"], server_t0_ms=10_000, sync_id="sync-1")
+    r2 = coord.start_round(["s1", "s2"], server_t0_ms=10_000, sync_id="sync-2")
+
+    assert coord.cancel_round(r1.sync_id) is True
+    assert coord.cancel_round(r1.sync_id) is False
+    assert coord.cancel_round("non-existent") is False
+
+    with pytest.raises(DomainError) as exc_sample:
+        coord.record_sample(
+            r1.sync_id,
+            socket_id="s1",
+            client_time_ms=10_010,
+            server_t1_ms=10_020,
+        )
+    assert exc_sample.value.code is ErrorCode.INVALID_PAYLOAD
+    assert exc_sample.value.related_event == "time.sync_client_time"
+
+    with pytest.raises(DomainError) as exc_fin:
+        coord.finalize(r1.sync_id, server_now_ms=10_030)
+    assert exc_fin.value.code is ErrorCode.INVALID_PAYLOAD
+
+    coord.clear()
+    with pytest.raises(DomainError):
+        coord.finalize(r2.sync_id, server_now_ms=10_030)

@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from src.domain.constants import STEPS_TO_META, USERNAME_RE
 from src.domain.enums import PlayerColor, RoomStatus, TurnPhase
 
-_USERNAME_RE = re.compile(r"[a-zA-Z0-9_-]{3,24}")
 _NODE_ID_RE = re.compile(
     r"(TRACK_(0[0-9]|[1-5][0-9]|6[0-7])"
     r"|HOME_(RED|YELLOW|BLUE|GREEN)_[0-6]"
@@ -70,7 +70,7 @@ class PlayerAccount:
 
     def __post_init__(self) -> None:
         _require_non_empty(self.user_id, "user_id")
-        if _USERNAME_RE.fullmatch(self.username) is None:
+        if USERNAME_RE.fullmatch(self.username) is None:
             raise ValueError(
                 "username must be 3..24 characters matching [a-zA-Z0-9_-]"
             )
@@ -117,16 +117,20 @@ class Token:
         if not isinstance(self.owner_color, PlayerColor):
             raise ValueError("owner_color must be a PlayerColor")
         _require_node_id(self.node_id, "node_id")
-        _require_range(self.steps_from_salida, -1, 71, "steps_from_salida")
+        _require_range(self.steps_from_salida, -1, STEPS_TO_META, "steps_from_salida")
 
         if self.node_id == "META" and (
-            self.steps_from_salida != 71 or not self.is_finished
+            self.steps_from_salida != STEPS_TO_META or not self.is_finished
         ):
-            raise ValueError("META token must have steps_from_salida == 71 and is_finished == True")
+            raise ValueError(
+                f"META token must have steps_from_salida == {STEPS_TO_META} and is_finished == True"
+            )
         if self.is_finished and (
-            self.node_id != "META" or self.steps_from_salida != 71
+            self.node_id != "META" or self.steps_from_salida != STEPS_TO_META
         ):
-            raise ValueError("Finished token must be located at META with 71 steps")
+            raise ValueError(
+                f"Finished token must be located at META with {STEPS_TO_META} steps"
+            )
         if self.node_id.startswith("JAIL_") and self.steps_from_salida != -1:
             raise ValueError("Token in jail must have steps_from_salida == -1")
 
@@ -203,6 +207,13 @@ class GameRoom:
             _require_dice_pair(self.pending_dice, "pending_dice")
         _require_range(self.consecutive_pairs, 0, 3, "consecutive_pairs")
         _require_range(self.jail_attempts_left, 0, 3, "jail_attempts_left")
+
+    def find_participant(self, participant_id: str) -> Participant | None:
+        """Return the participant matching participant_id in this room, or None."""
+        return next(
+            (p for p in self.participants if p.participant_id == participant_id),
+            None,
+        )
 
 
 @dataclass(frozen=True, slots=True)

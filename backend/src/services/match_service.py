@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from src.ai.bot_player import BotPlayer
 from src.ai.recommender import HeuristicRecommender
+from src.domain.clock import now_ms, synced_now_ms
+from src.domain.constants import format_token_ref
 from src.domain.entities import GameRoom, MatchParticipantRecord, MatchRecord, Participant
-from src.domain.enums import RoomStatus, TurnPhase
+from src.domain.enums import ErrorCode, RoomStatus, TurnPhase
+from src.domain.exceptions import DomainError
 from src.domain.rules_engine import MoveOutcome, RulesEngine
 from src.domain.turn_semaphore import TurnSemaphore, TurnTimer, pass_turn_on_timeout
 from src.repositories.base import MatchRepository, UserRepository
@@ -30,10 +32,6 @@ _COLOR_LABELS_ES: dict[str, str] = {
     "BLUE": "Azul",
     "GREEN": "Verde",
 }
-
-
-def _now_ms() -> int:
-    return time.time_ns() // 1_000_000
 
 
 class MatchService:
@@ -109,6 +107,8 @@ class MatchService:
     def _reset_active_timers_locked(self) -> None:
         self._cancel_berkeley_timer_locked()
         self._cancel_bot_timer_locked()
+        if self._active_sync_id is not None:
+            self._berkeley.cancel_round(self._active_sync_id)
         self._active_sync_id = None
         self._sync_sockets = []
         self._turn_generation += 1
@@ -120,6 +120,7 @@ class MatchService:
         with self._room_service.lock:
             self._is_shutdown = True
             self._reset_active_timers_locked()
+            self._berkeley.clear()
 
     def start_match(self, requester_user_id: str, *, request_id: str | None = None) -> None:
         """Validate start preconditions, lock the global room, and initiate Berkeley sync."""
@@ -149,7 +150,7 @@ class MatchService:
             )
 
             round_state = self._berkeley.start_round(
-                human_sockets, server_t0_ms=_now_ms()
+                human_sockets, server_t0_ms=now_ms()
             )
             self._active_sync_id = round_state.sync_id
             self._sync_sockets = list(human_sockets)
@@ -191,11 +192,18 @@ class MatchService:
     ) -> None:
         """Record a client's Berkeley timestamp and finalize once all clients report."""
         with self._room_service.lock:
+            room = self._room_service.room
+            if room.status is not RoomStatus.SYNCING or self._active_sync_id != sync_id:
+                raise DomainError(
+                    ErrorCode.INVALID_PHASE,
+                    "No active Berkeley synchronization round accepts samples right now.",
+                    related_event="time.sync_client_time",
+                )
             all_received = self._berkeley.record_sample(
                 sync_id,
                 socket_id=socket_id,
                 client_time_ms=client_time_ms,
-                server_t1_ms=_now_ms(),
+                server_t1_ms=now_ms(),
             )
             if all_received and self._active_sync_id == sync_id:
                 self._finalize_berkeley_locked(sync_id, request_id=request_id)
@@ -204,7 +212,13 @@ class MatchService:
         with self._room_service.lock:
             if self._active_sync_id != sync_id:
                 return
-            self._finalize_berkeley_locked(sync_id, request_id=None)
+            try:
+                self._finalize_berkeley_locked(sync_id, request_id=None)
+            except Exception:
+                _LOGGER.exception(
+                    "Unhandled error during Berkeley sync timeout for sync_id=%s",
+                    sync_id,
+                )
 
     def _cancel_berkeley_timer_locked(self) -> None:
         if self._berkeley_timer is not None:
@@ -220,7 +234,7 @@ class MatchService:
         self._sync_sockets = []
 
         room = self._room_service.room
-        now = _now_ms()
+        now = now_ms()
         result = self._berkeley.finalize(sync_id, server_now_ms=now)
         room.synced_epoch_offset_ms = result.server_offset_ms
         room.started_at_ms = result.synced_epoch_ms
@@ -298,7 +312,7 @@ class MatchService:
                 pending = self._rules.pending_initial_participants(room)
                 if not pending:
                     break
-                pending_parts = [self._find_participant(room, pid) for pid in pending]
+                pending_parts = [room.find_participant(pid) for pid in pending]
                 if any(p is not None and not p.is_bot for p in pending_parts):
                     break
                 next_bot = next(
@@ -317,7 +331,7 @@ class MatchService:
         with self._room_service.lock:
             room = self._room_service.room
             outcome = self._rules.roll_dice(room, participant_id)
-            actor = self._find_participant(room, participant_id)
+            actor = room.find_participant(participant_id)
             assert actor is not None
             notice = f"{actor.display_name} lanzó ({outcome.dice[0]}-{outcome.dice[1]})."
             self._dispatcher.send_broadcast(
@@ -464,7 +478,7 @@ class MatchService:
                 self._captures_by_participant.get(outcome.actor_participant_id, 0)
                 + len(outcome.captures)
             )
-        actor = self._find_participant(room, outcome.actor_participant_id)
+        actor = room.find_participant(outcome.actor_participant_id)
         actor_name = actor.display_name if actor is not None else outcome.actor_participant_id
         self._dispatcher.send_broadcast(
             event="match.board_updated",
@@ -512,7 +526,7 @@ class MatchService:
         reason: str,
         request_id: str | None,
     ) -> None:
-        participant = self._find_participant(room, participant_id)
+        participant = room.find_participant(participant_id)
         assert participant is not None and participant.color is not None
 
         self._semaphore.force_release()
@@ -525,7 +539,7 @@ class MatchService:
             room.turn_deadline_ms = None
             self._turn_timer.cancel()
         else:
-            synced_now = _now_ms() + room.synced_epoch_offset_ms
+            synced_now = synced_now_ms(room.synced_epoch_offset_ms)
             room.turn_deadline_ms = self._turn_timer.compute_deadline_ms(
                 synced_now, timeout_seconds=self._turn_timeout_seconds
             )
@@ -580,12 +594,34 @@ class MatchService:
             ):
                 return
 
-            if room.turn_phase is TurnPhase.WAIT_ROLL:
-                self.roll_dice(bot_id, request_id=None)
-                return
+            try:
+                if room.turn_phase is TurnPhase.WAIT_ROLL:
+                    self.roll_dice(bot_id, request_id=None)
+                    return
 
-            if room.turn_phase in (TurnPhase.WAIT_ACTION, TurnPhase.WAIT_CROWN_CHOICE):
-                self._bot_player.execute_turn(self, room, bot_id)
+                if room.turn_phase in (
+                    TurnPhase.WAIT_ACTION,
+                    TurnPhase.WAIT_CROWN_CHOICE,
+                ):
+                    if not self._bot_player.execute_turn(self, room, bot_id):
+                        _LOGGER.warning(
+                            "Bot %s had no recommended play in phase %s; passing turn.",
+                            bot_id,
+                            room.turn_phase.value,
+                        )
+                        next_id = self._rules.advance_turn_after_disconnect(room)
+                        self._activate_turn_locked(
+                            room,
+                            next_id,
+                            reason="NO_LEGAL_MOVES",
+                            request_id=None,
+                        )
+            except Exception:
+                _LOGGER.exception(
+                    "Unhandled error during bot step for bot_id=%s match_id=%s",
+                    bot_id,
+                    expected_match_id,
+                )
 
     def _on_turn_timeout(self, expected_match_id: str | None, expected_generation: int) -> None:
         with self._room_service.lock:
@@ -597,20 +633,26 @@ class MatchService:
             ):
                 return
 
-            synced_now = _now_ms() + room.synced_epoch_offset_ms
-            next_id = pass_turn_on_timeout(
-                room,
-                now_ms=synced_now,
-                timer=self._turn_timer,
-                semaphore=self._semaphore,
-                timeout_seconds=self._turn_timeout_seconds,
-            )
-            self._activate_turn_locked(
-                room,
-                next_id,
-                reason="TIMEOUT",
-                request_id=None,
-            )
+            try:
+                synced_now = synced_now_ms(room.synced_epoch_offset_ms)
+                next_id = pass_turn_on_timeout(
+                    room,
+                    now_ms=synced_now,
+                    timer=self._turn_timer,
+                    semaphore=self._semaphore,
+                    timeout_seconds=self._turn_timeout_seconds,
+                )
+                self._activate_turn_locked(
+                    room,
+                    next_id,
+                    reason="TIMEOUT",
+                    request_id=None,
+                )
+            except Exception:
+                _LOGGER.exception(
+                    "Unhandled error during turn timeout for match_id=%s",
+                    expected_match_id,
+                )
 
     def handle_disconnect(self, socket_id: str) -> None:
         """Handle abrupt or clean socket disconnection in waiting room or active match (RF-09, RNF-02)."""
@@ -649,7 +691,7 @@ class MatchService:
         if room.status is RoomStatus.FINISHED:
             return
 
-        participant = self._find_participant(room, user_id)
+        participant = room.find_participant(user_id)
         if participant is None or participant.connection_status == "DISCONNECTED":
             return
 
@@ -758,11 +800,13 @@ class MatchService:
         self._turn_timer.cancel()
         self._semaphore.force_release()
 
-        winner = self._find_participant(room, winner_participant_id)
+        winner = room.find_participant(winner_participant_id)
         assert winner is not None and winner.color is not None
         match_id = room.match_id or str(uuid4())
-        started_at_ms = room.started_at_ms if room.started_at_ms is not None else _now_ms()
-        ended_at_ms = max(started_at_ms, _now_ms() + room.synced_epoch_offset_ms)
+        started_at_ms = room.started_at_ms if room.started_at_ms is not None else now_ms()
+        ended_at_ms = max(
+            started_at_ms, synced_now_ms(room.synced_epoch_offset_ms)
+        )
 
         summary_payload: list[dict[str, Any]] = []
         participant_records: list[MatchParticipantRecord] = []
@@ -869,16 +913,9 @@ class MatchService:
         room.synced_epoch_offset_ms = 0
         room.match_id = None
         room.started_at_ms = None
+        self._rules.clear_match_state(room)
         self._captures_by_participant.clear()
         self._disconnected_tokens_in_meta.clear()
-
-    def _find_participant(
-        self, room: GameRoom, participant_id: str
-    ) -> Participant | None:
-        return next(
-            (p for p in room.participants if p.participant_id == participant_id),
-            None,
-        )
 
     def _tokens_snapshot(self, room: GameRoom) -> list[dict[str, Any]]:
         snapshot: list[dict[str, Any]] = []
@@ -900,17 +937,20 @@ class MatchService:
     def _build_move_notice(self, actor_name: str, outcome: MoveOutcome) -> str:
         if outcome.action_kind == "CROWN":
             tok = outcome.moved_tokens[0]
-            return f"{actor_name} coronó ficha #{tok['token_id'] + 1} por 3 pares."
+            return f"{actor_name} coronó ficha {format_token_ref(tok['token_id'])} por 3 pares."
         if outcome.action_kind == "JAIL_EXIT_ALL":
             return f"{actor_name} sacó sus fichas de la cárcel."
         if outcome.action_kind == "JAIL_EXIT_ONE_AND_MOVE":
             moved = outcome.moved_tokens[-1]
-            return f"{actor_name} sacó una ficha y movió ficha #{moved['token_id'] + 1} a {moved['to_node_id']}."
+            return (
+                f"{actor_name} sacó una ficha y movió ficha "
+                f"{format_token_ref(moved['token_id'])} a {moved['to_node_id']}."
+            )
         if len(outcome.moved_tokens) == 2:
             m1, m2 = outcome.moved_tokens
             return (
-                f"{actor_name} movió ficha #{m1['token_id'] + 1} a {m1['to_node_id']} "
-                f"y ficha #{m2['token_id'] + 1} a {m2['to_node_id']}."
+                f"{actor_name} movió ficha {format_token_ref(m1['token_id'])} a {m1['to_node_id']} "
+                f"y ficha {format_token_ref(m2['token_id'])} a {m2['to_node_id']}."
             )
         m = outcome.moved_tokens[0]
-        return f"{actor_name} movió ficha #{m['token_id'] + 1} a {m['to_node_id']}."
+        return f"{actor_name} movió ficha {format_token_ref(m['token_id'])} a {m['to_node_id']}."

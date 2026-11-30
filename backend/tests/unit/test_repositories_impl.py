@@ -307,3 +307,45 @@ def test_sqlite_cross_instance_username_race_translates_to_username_taken(
         repo_b.create_user(_make_account("u-2", "ANA"))
     assert race_exc.value.code is ErrorCode.USERNAME_TAKEN
     monkeypatch.undo()
+
+
+def test_sqlite_get_by_username_uses_index_without_full_table_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """get_by_username executes an indexed lookup leveraging UNIQUE COLLATE NOCASE."""
+    import contextlib
+
+    db_path = tmp_path / "indexed.db"
+    repo = SQLiteUserRepository(db_path)
+    repo.create_user(_make_account("u-idx", "Ana_Idx"))
+
+    captured_queries: list[tuple[str, tuple]] = []
+    original_open = repo._open_connection
+
+    class _SpyConn:
+        def __init__(self, real_conn: sqlite3.Connection) -> None:
+            self._conn = real_conn
+
+        def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+            captured_queries.append((sql, params))
+            return self._conn.execute(sql, params)
+
+    @contextlib.contextmanager
+    def _spy_open():
+        with original_open() as real_conn:
+            yield _SpyConn(real_conn)
+
+    monkeypatch.setattr(repo, "_open_connection", _spy_open)
+    found = repo.get_by_username("ana_idx")
+    monkeypatch.undo()
+
+    assert found is not None
+    assert found.user_id == "u-idx"
+    assert len(captured_queries) == 1
+    sql, params = captured_queries[0]
+
+    with sqlite3.connect(db_path) as conn:
+        plan_rows = conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+    plan_text = " ".join(str(row[3]) for row in plan_rows)
+    assert "SEARCH player_accounts USING" in plan_text
+    assert "SCAN player_accounts" not in plan_text

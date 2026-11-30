@@ -4,30 +4,26 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from src.domain.entities import Token
-from src.domain.enums import NodeType, PlayerColor
-
-_QUADRANT_COLORS: tuple[PlayerColor, ...] = (
-    PlayerColor.RED,
-    PlayerColor.YELLOW,
-    PlayerColor.BLUE,
-    PlayerColor.GREEN,
+from src.domain.constants import (
+    HOME_LANE_LENGTH,
+    QUADRANT_SIZE,
+    RING_SIZE,
+    RING_STEPS_TO_TIP,
 )
-_ALL_COLORS: frozenset[PlayerColor] = frozenset(_QUADRANT_COLORS)
-_RING_SIZE = 68
-_QUADRANT_SIZE = 17
-_HOME_LANE_LENGTH = 7
-_RING_STEPS_TO_TIP = 63
+from src.domain.entities import Token
+from src.domain.enums import PLAYER_COLOR_ORDER, NodeType, PlayerColor
+
+_ALL_COLORS: frozenset[PlayerColor] = frozenset(PLAYER_COLOR_ORDER)
 
 _SALIDA_BY_COLOR: dict[PlayerColor, str] = {
-    color: f"TRACK_{q * _QUADRANT_SIZE:02d}" for q, color in enumerate(_QUADRANT_COLORS)
+    color: f"TRACK_{q * QUADRANT_SIZE:02d}" for q, color in enumerate(PLAYER_COLOR_ORDER)
 }
 _JAIL_BY_COLOR: dict[PlayerColor, str] = {
-    color: f"JAIL_{color.value}" for color in _QUADRANT_COLORS
+    color: f"JAIL_{color.value}" for color in PLAYER_COLOR_ORDER
 }
 _TIP_BIFURCATION_COLOR: dict[str, PlayerColor] = {
-    f"TRACK_{(q * _QUADRANT_SIZE + _RING_STEPS_TO_TIP) % _RING_SIZE:02d}": color
-    for q, color in enumerate(_QUADRANT_COLORS)
+    f"TRACK_{(q * QUADRANT_SIZE + RING_STEPS_TO_TIP) % RING_SIZE:02d}": color
+    for q, color in enumerate(PLAYER_COLOR_ORDER)
 }
 
 
@@ -65,9 +61,9 @@ class BoardGraph:
         self._build_meta()
 
     def _build_external_ring(self) -> None:
-        for q, quadrant_color in enumerate(_QUADRANT_COLORS):
-            for offset in range(_QUADRANT_SIZE):
-                idx = q * _QUADRANT_SIZE + offset
+        for q, quadrant_color in enumerate(PLAYER_COLOR_ORDER):
+            for offset in range(QUADRANT_SIZE):
+                idx = q * QUADRANT_SIZE + offset
                 node_id = f"TRACK_{idx:02d}"
                 if offset == 0:
                     node_type = NodeType.SALIDA
@@ -89,7 +85,7 @@ class BoardGraph:
                     owner_color=owner_color,
                 )
 
-                next_track_id = f"TRACK_{(idx + 1) % _RING_SIZE:02d}"
+                next_track_id = f"TRACK_{(idx + 1) % RING_SIZE:02d}"
                 entry_color = _TIP_BIFURCATION_COLOR.get(node_id)
                 if entry_color is not None:
                     self.adjacency[node_id] = [
@@ -114,9 +110,9 @@ class BoardGraph:
                     ]
 
     def _build_home_lanes(self) -> None:
-        for color in _QUADRANT_COLORS:
+        for color in PLAYER_COLOR_ORDER:
             color_set = frozenset({color})
-            for step in range(_HOME_LANE_LENGTH):
+            for step in range(HOME_LANE_LENGTH):
                 node_id = f"HOME_{color.value}_{step}"
                 self.nodes[node_id] = BoardNode(
                     node_id=node_id,
@@ -126,10 +122,10 @@ class BoardGraph:
                 )
                 target_id = (
                     f"HOME_{color.value}_{step + 1}"
-                    if step < _HOME_LANE_LENGTH - 1
+                    if step < HOME_LANE_LENGTH - 1
                     else "META"
                 )
-                edge_kind = "HOME_STEP" if step < _HOME_LANE_LENGTH - 1 else "GOAL_ENTRY"
+                edge_kind = "HOME_STEP" if step < HOME_LANE_LENGTH - 1 else "GOAL_ENTRY"
                 self.adjacency[node_id] = [
                     BoardEdge(
                         target_node_id=target_id,
@@ -139,7 +135,7 @@ class BoardGraph:
                 ]
 
     def _build_jails(self) -> None:
-        for color in _QUADRANT_COLORS:
+        for color in PLAYER_COLOR_ORDER:
             jail_id = _JAIL_BY_COLOR[color]
             self.nodes[jail_id] = BoardNode(
                 node_id=jail_id,

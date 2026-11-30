@@ -1014,3 +1014,193 @@ def test_last_human_disconnect_against_bot_awards_bot_and_clears_orphaned_bot_ro
         assert room_service.room.host_user_id is None
     finally:
         match_service.shutdown()
+
+
+def test_submit_sync_time_rejects_after_aborted_sync_and_clears_berkeley_rounds() -> None:
+    """Aborting SYNCING via disconnect cancels active Berkeley round and rejects stale sync samples."""
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _match_repo,
+        ch1,
+        ch2,
+        _ch3,
+    ) = _setup_stack([])
+
+    try:
+        _u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_SyncAbort")
+        _u2, tok2 = _register_and_login(dispatcher, ch2, "sock-2", "Luis_SyncAbort")
+        for sock, tok, color in (("sock-1", tok1, "RED"), ("sock-2", tok2, "YELLOW")):
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.join",
+                    "request_id": f"j-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {},
+                },
+            )
+            dispatcher.dispatch(
+                sock,
+                {
+                    "event": "room.select_color",
+                    "request_id": f"c-{sock}",
+                    "session_token": tok,
+                    "room_id": "global",
+                    "payload": {"color": color},
+                },
+            )
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "start-sync",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync_id = next(
+            m for m in ch1.sent if m["event"] == "time.sync_request"
+        )["payload"]["sync_id"]
+
+        # Disconnecting sock-2 during SYNCING leaves 1 player -> DEFAULT_DISCONNECT resets to WAITING
+        dispatcher.handle_disconnect("sock-2")
+        assert room_service.room.status is RoomStatus.WAITING
+        assert match_service._berkeley._rounds == {}
+
+        # Late time.sync_client_time from sock-1 must be rejected as INVALID_PHASE
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "late-sync",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"sync_id": sync_id, "client_time_ms": 1_000},
+            },
+        )
+        err = ch1.sent[-1]
+        assert err["event"] == "server.error"
+        assert err["payload"]["code"] == ErrorCode.INVALID_PHASE.value
+    finally:
+        match_service.shutdown()
+
+
+def test_on_bot_step_passes_turn_safely_when_execute_turn_returns_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If BotPlayer.execute_turn returns False, MatchService passes turn instead of stalling."""
+    from src.domain.entities import Participant
+
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _match_repo,
+        ch1,
+        _ch2,
+        _ch3,
+    ) = _setup_stack([1, 2, 6, 5])
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Ana_BotFallback")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j-fb",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c-fb",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "RED"},
+            },
+        )
+        with room_service.lock:
+            room_service.room.participants.append(
+                Participant(
+                    participant_id="bot_yellow",
+                    display_name="Bot Amarillo",
+                    is_bot=True,
+                    color=PlayerColor.YELLOW,
+                    connection_status="CONNECTED",
+                )
+            )
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "s-fb",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync_id = next(
+            m for m in ch1.sent if m["event"] == "time.sync_request"
+        )["payload"]["sync_id"]
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "sync-fb",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"sync_id": sync_id, "client_time_ms": 1_000},
+            },
+        )
+        # Human rolls 1+2=3 while bot auto-rolls 6+5=11 -> bot_yellow starts IN_PROGRESS
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_initial",
+                "request_id": "ir-fb",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+
+        with room_service.lock:
+            room = room_service.room
+            room.turn_phase = TurnPhase.WAIT_ACTION
+            match_id = room.match_id
+            match_service._turn_generation += 1
+            gen = match_service._turn_generation
+            assert room.turn_order[room.active_turn_index] == "bot_yellow"
+
+        monkeypatch.setattr(
+            match_service._bot_player,
+            "execute_turn",
+            lambda *_args, **_kwargs: False,
+        )
+        match_service._on_bot_step(match_id, gen, "bot_yellow")
+
+        with room_service.lock:
+            assert room_service.room.turn_order[room_service.room.active_turn_index] == u1
+            assert room_service.room.turn_phase is TurnPhase.WAIT_ROLL
+
+        turn_msg = next(
+            m for m in reversed(ch1.sent) if m["event"] == "match.turn_changed"
+        )
+        assert turn_msg["payload"]["active_participant_id"] == u1
+        assert turn_msg["payload"]["reason"] == "NO_LEGAL_MOVES"
+    finally:
+        match_service.shutdown()

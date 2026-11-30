@@ -6,7 +6,7 @@ from threading import RLock
 from typing import Any
 
 from src.domain.entities import GameRoom, Participant
-from src.domain.enums import ErrorCode, PlayerColor, RoomStatus
+from src.domain.enums import PLAYER_COLOR_ORDER, ErrorCode, PlayerColor, RoomStatus
 from src.domain.exceptions import DomainError
 
 _BOT_DISPLAY_NAMES: dict[PlayerColor, str] = {
@@ -15,12 +15,6 @@ _BOT_DISPLAY_NAMES: dict[PlayerColor, str] = {
     PlayerColor.BLUE: "Bot Azul",
     PlayerColor.GREEN: "Bot Verde",
 }
-_COLOR_ORDER: tuple[PlayerColor, ...] = (
-    PlayerColor.RED,
-    PlayerColor.YELLOW,
-    PlayerColor.BLUE,
-    PlayerColor.GREEN,
-)
 
 
 class RoomService:
@@ -95,7 +89,7 @@ class RoomService:
                     related_event="room.select_color",
                 )
 
-            target = self._find_participant(participant_id)
+            target = self._room.find_participant(participant_id)
             if target is None:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
@@ -126,7 +120,7 @@ class RoomService:
                     related_event="room.leave",
                 )
 
-            target = self._find_participant(participant_id)
+            target = self._room.find_participant(participant_id)
             if target is None:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
@@ -142,7 +136,7 @@ class RoomService:
         with self._lock:
             if self._room.status is not RoomStatus.WAITING:
                 return False
-            if self._find_participant(participant_id) is None:
+            if self._room.find_participant(participant_id) is None:
                 return False
             self._remove_and_reassign_host(participant_id)
             return True
@@ -185,7 +179,7 @@ class RoomService:
             }
             if resolved_color is None:
                 resolved_color = next(
-                    (c for c in _COLOR_ORDER if c not in taken_colors),
+                    (c for c in PLAYER_COLOR_ORDER if c not in taken_colors),
                     None,
                 )
                 if resolved_color is None:
@@ -222,7 +216,7 @@ class RoomService:
                 phase_msg="Bots can only be removed while the room is waiting.",
                 host_msg="Only the room host can remove Bots.",
             )
-            target = self._find_participant(participant_id)
+            target = self._room.find_participant(participant_id)
             if target is None or not target.is_bot:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
@@ -314,12 +308,6 @@ class RoomService:
                 None,
             )
             return self._room.host_user_id
-
-    def _find_participant(self, participant_id: str) -> Participant | None:
-        for participant in self._room.participants:
-            if participant.participant_id == participant_id:
-                return participant
-        return None
 
     def _remove_and_reassign_host(self, participant_id: str) -> None:
         self._room.participants = [

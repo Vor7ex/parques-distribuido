@@ -317,3 +317,50 @@ def test_server_wiring_enforces_session_guard_end_to_end(tmp_path: Path) -> None
                 assert msg["payload"]["participants"][0]["display_name"] == "Ana_01"
     finally:
         server.shutdown()
+
+
+def test_parques_server_start_closes_socket_when_bind_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When bind() fails on an occupied port, ParquesServer.start() closes the created socket."""
+    import socket as stdlib_socket
+
+    blocker = stdlib_socket.socket(stdlib_socket.AF_INET, stdlib_socket.SOCK_STREAM)
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    occupied_port = blocker.getsockname()[1]
+
+    created_sockets: list[Any] = []
+    real_socket_cls = stdlib_socket.socket
+
+    class _TrackedSocket:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._sock = real_socket_cls(*args, **kwargs)
+            self.closed = False
+            created_sockets.append(self)
+
+        def close(self) -> None:
+            self.closed = True
+            self._sock.close()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._sock, name)
+
+    registry = ConnectionRegistry()
+    dispatcher = EventDispatcher(registry)
+    server = ParquesServer(
+        config=ServerConfig(host="127.0.0.1", port=occupied_port),
+        dispatcher=dispatcher,
+        registry=registry,
+        ping_interval=None,
+        close_timeout=0.1,
+    )
+    monkeypatch.setattr("src.server.socket.socket", _TrackedSocket)
+    try:
+        with pytest.raises(OSError):
+            server.start()
+        assert len(created_sockets) == 1
+        assert created_sockets[0].closed is True
+    finally:
+        monkeypatch.undo()
+        blocker.close()

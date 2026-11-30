@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from src.domain.clock import now_ms as clock_now_ms
 from src.domain.entities import ClientSession, GameRoom
 from src.domain.enums import ErrorCode
 from src.domain.exceptions import DomainError
@@ -69,7 +69,7 @@ class BerkeleyCoordinator:
     ) -> BerkeleyRound:
         """Register a new Berkeley sync round for the given connected client sockets."""
         resolved_sync_id = sync_id or uuid.uuid4().hex
-        t0 = server_t0_ms if server_t0_ms is not None else time.time_ns() // 1_000_000
+        t0 = server_t0_ms if server_t0_ms is not None else clock_now_ms()
         round_state = BerkeleyRound(
             sync_id=resolved_sync_id,
             server_t0_ms=t0,
@@ -88,7 +88,7 @@ class BerkeleyCoordinator:
         server_t1_ms: int | None = None,
     ) -> bool:
         """Record a client's time.sync_client_time reading; returns True when all expected sockets replied."""
-        t1 = server_t1_ms if server_t1_ms is not None else time.time_ns() // 1_000_000
+        t1 = server_t1_ms if server_t1_ms is not None else clock_now_ms()
         with self._lock:
             round_state = self._rounds.get(sync_id)
             if round_state is None or round_state.finalized:
@@ -129,6 +129,22 @@ class BerkeleyCoordinator:
             round_state.samples.pop(socket_id, None)
             return len(round_state.samples) >= len(round_state.expected_sockets)
 
+    def cancel_round(self, sync_id: str) -> bool:
+        """Discard an active Berkeley round without finalizing; return True if removed."""
+        with self._lock:
+            round_state = self._rounds.pop(sync_id, None)
+            if round_state is None:
+                return False
+            round_state.finalized = True
+            return True
+
+    def clear(self) -> None:
+        """Cancel and discard all pending Berkeley synchronization rounds."""
+        with self._lock:
+            for round_state in self._rounds.values():
+                round_state.finalized = True
+            self._rounds.clear()
+
     def finalize(
         self,
         sync_id: str,
@@ -136,11 +152,7 @@ class BerkeleyCoordinator:
         server_now_ms: int | None = None,
     ) -> BerkeleyResult:
         """Compute fault-tolerant average clock offsets and close the Berkeley round."""
-        now_ms = (
-            server_now_ms
-            if server_now_ms is not None
-            else time.time_ns() // 1_000_000
-        )
+        now_ms = server_now_ms if server_now_ms is not None else clock_now_ms()
         with self._lock:
             round_state = self._rounds.pop(sync_id, None)
             if round_state is None:

@@ -4,27 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import re
 import secrets
-import time
 from dataclasses import replace
 from threading import RLock
 from uuid import uuid4
 
+from src.domain.clock import now_ms
+from src.domain.constants import USERNAME_RE
 from src.domain.entities import ClientSession, PlayerAccount
 from src.domain.enums import ErrorCode
 from src.domain.exceptions import DomainError
 from src.repositories.base import UserRepository
 
-_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_-]{3,24}$")
 _PBKDF2_ITERATIONS = 310_000
 _SALT_BYTES = 16
 _MIN_PASSWORD_LEN = 6
 _MAX_PASSWORD_LEN = 128
-
-
-def _now_ms() -> int:
-    return time.time_ns() // 1_000_000
 
 
 def _hash_password(password: str, salt: bytes) -> str:
@@ -55,7 +50,7 @@ class AuthService:
             )
 
         clean_username = username.strip()
-        if _USERNAME_RE.fullmatch(clean_username) is None:
+        if USERNAME_RE.fullmatch(clean_username) is None:
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
                 "Username must be 3..24 characters using letters, numbers, '_' or '-'.",
@@ -74,7 +69,7 @@ class AuthService:
             username=clean_username,
             password_hash=_hash_password(password, salt_bytes),
             password_salt=salt_bytes.hex(),
-            created_at_ms=_now_ms(),
+            created_at_ms=now_ms(),
         )
         return self._user_repo.create_user(account)
 
@@ -115,7 +110,7 @@ class AuthService:
             user_id=account.user_id,
             username=account.username,
             socket_id=socket_id,
-            last_seen_ms=_now_ms(),
+            last_seen_ms=now_ms(),
         )
         with self._lock:
             previous_token = self._token_by_socket.pop(socket_id, None)
@@ -150,7 +145,7 @@ class AuthService:
                     ErrorCode.UNAUTHENTICATED,
                     "Session does not belong to this connection.",
                 )
-            session.last_seen_ms = _now_ms()
+            session.last_seen_ms = now_ms()
             return replace(session)
 
     def logout(

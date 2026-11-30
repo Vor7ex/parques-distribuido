@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
 from uuid import uuid4
 
 from src.domain.board_graph import BoardGraph
+from src.domain.constants import STEPS_TO_META, format_token_ref
 from src.domain.entities import GameRoom, MoveRecommendation, Participant, PlannedStep, Token
-from src.domain.enums import NodeType, PlayerColor, TurnPhase
+from src.domain.enums import NodeType, TurnPhase
 
 _MAX_THREAT_DISTANCE = 12
 
@@ -86,7 +86,7 @@ class HeuristicRecommender:
         dice: tuple[int, int] | None = None,
     ) -> MoveRecommendation | None:
         """Return the highest-scoring MoveRecommendation for participant_id, or None if no legal play."""
-        actor = self._find_participant(room, participant_id)
+        actor = room.find_participant(participant_id)
         if actor is None or actor.color is None:
             return None
 
@@ -123,14 +123,6 @@ class HeuristicRecommender:
             moves=best.action.moves,
             justification=best.justification,
             score=round(best.score, 4),
-        )
-
-    def _find_participant(
-        self, room: GameRoom, participant_id: str
-    ) -> Participant | None:
-        return next(
-            (p for p in room.participants if p.participant_id == participant_id),
-            None,
         )
 
     def _enumerate_crown_candidates(
@@ -305,7 +297,7 @@ class HeuristicRecommender:
         if candidate.action_kind == "CROWN":
             step = candidate.moves[0]
             tok = actor.tokens[step.token_id]
-            saved_steps = 71 - max(0, tok.steps_from_salida)
+            saved_steps = STEPS_TO_META - max(0, tok.steps_from_salida)
             threat_before = self._threat_at(
                 room, actor, tok.node_id, frozenset(), threat_cache
             )
@@ -315,7 +307,7 @@ class HeuristicRecommender:
                 + threat_before * _W_THREAT_PROB_PENALTY
             )
             justification = (
-                f"Corona directamente la ficha #{tok.token_id + 1} en META tras lograr 3 pares consecutivos."
+                f"Corona directamente la ficha {format_token_ref(tok.token_id)} en META tras lograr 3 pares consecutivos."
             )
             return _EvaluatedCandidate(candidate, score, justification)
 
@@ -548,15 +540,15 @@ class HeuristicRecommender:
     ) -> str:
         if meta_step is not None and capture_step is not None:
             return (
-                f"Corona la ficha #{meta_step.token_id + 1} en META y captura "
+                f"Corona la ficha {format_token_ref(meta_step.token_id)} en META y captura "
                 f"{victims_count} ficha(s) rival(es) en {capture_step.to_node}."
             )
         if meta_step is not None:
             if candidate.action_kind == "JAIL_EXIT_ONE_AND_MOVE":
                 return (
-                    f"Saca 1 ficha de la cárcel y corona la ficha #{meta_step.token_id + 1} en META."
+                    f"Saca 1 ficha de la cárcel y corona la ficha {format_token_ref(meta_step.token_id)} en META."
                 )
-            return f"Corona la ficha #{meta_step.token_id + 1} directamente en META."
+            return f"Corona la ficha {format_token_ref(meta_step.token_id)} directamente en META."
 
         if capture_step is not None:
             plural = "ficha rival" if victims_count == 1 else "fichas rivales"
@@ -577,35 +569,35 @@ class HeuristicRecommender:
         if candidate.action_kind == "JAIL_EXIT_ONE_AND_MOVE":
             board_step = candidate.moves[-1]
             return (
-                f"Saca 1 ficha de la cárcel y avanza la ficha #{board_step.token_id + 1} "
+                f"Saca 1 ficha de la cárcel y avanza la ficha {format_token_ref(board_step.token_id)} "
                 f"hasta {board_step.to_node}."
             )
 
         if home_step is not None:
             return (
-                f"Ingresa la ficha #{home_step.token_id + 1} a su pasillo seguro "
+                f"Ingresa la ficha {format_token_ref(home_step.token_id)} a su pasillo seguro "
                 f"({home_step.to_node})."
             )
 
         if safe_step is not None:
             if safe_under_threat > 0:
                 return (
-                    f"Protege la ficha #{safe_step.token_id + 1} en zona segura "
+                    f"Protege la ficha {format_token_ref(safe_step.token_id)} en zona segura "
                     f"({safe_step.to_node}) evitando amenaza rival."
                 )
             return (
-                f"Asegura la ficha #{safe_step.token_id + 1} en {safe_step.to_node}."
+                f"Asegura la ficha {format_token_ref(safe_step.token_id)} en {safe_step.to_node}."
             )
 
         if escape_step is not None:
             return (
-                f"Aleja la ficha #{escape_step.token_id + 1} de una zona de amenaza "
+                f"Aleja la ficha {format_token_ref(escape_step.token_id)} de una zona de amenaza "
                 f"hasta {escape_step.to_node}."
             )
 
         target = best_advance_step or candidate.moves[0]
         return (
-            f"Avanza la ficha #{target.token_id + 1} hasta {target.to_node} "
+            f"Avanza la ficha {format_token_ref(target.token_id)} hasta {target.to_node} "
             f"sumando progreso hacia META."
         )
 

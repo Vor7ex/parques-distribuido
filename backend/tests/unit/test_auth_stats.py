@@ -1,3 +1,4 @@
+
 """Unit tests for US1 authentication, sessions, global room, and dispatcher wiring (T019)."""
 
 from __future__ import annotations

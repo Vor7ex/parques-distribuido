@@ -127,13 +127,6 @@ class TurnTimer:
         callback()
 
 
-def _find_participant(room: GameRoom, participant_id: str) -> Participant | None:
-    return next(
-        (p for p in room.participants if p.participant_id == participant_id),
-        None,
-    )
-
-
 def pass_turn_on_timeout(
     room: GameRoom,
     *,
@@ -155,7 +148,7 @@ def pass_turn_on_timeout(
     for offset in range(1, total + 1):
         candidate_idx = (room.active_turn_index + offset) % total
         candidate_id = room.turn_order[candidate_idx]
-        candidate = _find_participant(room, candidate_id)
+        candidate = room.find_participant(candidate_id)
         if candidate is not None and candidate.connection_status == "CONNECTED":
             next_index = candidate_idx
             next_participant = candidate

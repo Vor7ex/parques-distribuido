@@ -7,16 +7,15 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from src.domain.board_graph import BoardGraph
+from src.domain.constants import STEPS_TO_META
 from src.domain.entities import GameRoom, Participant, Token
-from src.domain.enums import ErrorCode, PlayerColor, RoomStatus, TurnPhase
+from src.domain.enums import (
+    PLAYER_COLOR_TURN_INDEX,
+    ErrorCode,
+    RoomStatus,
+    TurnPhase,
+)
 from src.domain.exceptions import DomainError
-
-_COLOR_TURN_ORDER: dict[PlayerColor, int] = {
-    PlayerColor.RED: 0,
-    PlayerColor.YELLOW: 1,
-    PlayerColor.BLUE: 2,
-    PlayerColor.GREEN: 3,
-}
 
 
 class DiceRng(Protocol):
@@ -94,12 +93,16 @@ class RulesEngine:
         ordered = sorted(
             participants,
             key=lambda p: (
-                _COLOR_TURN_ORDER[p.color]
+                PLAYER_COLOR_TURN_INDEX[p.color]
                 if p.color is not None
-                else len(_COLOR_TURN_ORDER)
+                else len(PLAYER_COLOR_TURN_INDEX)
             ),
         )
         return [p.participant_id for p in ordered]
+
+    def clear_match_state(self, room: GameRoom) -> None:
+        """Discard any cached initial-roll state associated with room."""
+        self._initial_states.pop(id(room), None)
 
     def initialize_match_state(self, room: GameRoom) -> None:
         """Populate 4 jailed tokens per participant and set rightward turn_order."""
@@ -115,16 +118,10 @@ class RulesEngine:
         room.pending_dice = None
         room.consecutive_pairs = 0
         room.jail_attempts_left = 3
-        self._initial_states.pop(id(room), None)
+        self.clear_match_state(room)
 
     def _roll_two_dice(self) -> tuple[int, int]:
         return (self.rng.randint(1, 6), self.rng.randint(1, 6))
-
-    def _find_participant(self, room: GameRoom, participant_id: str) -> Participant | None:
-        return next(
-            (p for p in room.participants if p.participant_id == participant_id),
-            None,
-        )
 
     def _require_active_turn(
         self,
@@ -152,7 +149,7 @@ class RulesEngine:
                 f"Action {related_event} is not valid during phase {room.turn_phase.value}.",
                 related_event=related_event,
             )
-        participant = self._find_participant(room, participant_id)
+        participant = room.find_participant(participant_id)
         if participant is None:
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
@@ -172,15 +169,15 @@ class RulesEngine:
         ]
 
     def _advance_turn(self, room: GameRoom) -> str:
-        room.pending_dice = None
-        room.consecutive_pairs = 0
-        room.turn_phase = TurnPhase.WAIT_ROLL
         total = len(room.turn_order)
         for offset in range(1, total + 1):
             candidate_idx = (room.active_turn_index + offset) % total
             candidate_id = room.turn_order[candidate_idx]
-            candidate = self._find_participant(room, candidate_id)
+            candidate = room.find_participant(candidate_id)
             if candidate is not None and candidate.connection_status == "CONNECTED":
+                room.pending_dice = None
+                room.consecutive_pairs = 0
+                room.turn_phase = TurnPhase.WAIT_ROLL
                 room.active_turn_index = candidate_idx
                 room.jail_attempts_left = (
                     3 if self._count_in_jail(candidate) == 4 else 1
@@ -322,7 +319,7 @@ class RulesEngine:
         if room.turn_order:
             eligible: list[str] = []
             for pid in room.turn_order:
-                participant = self._find_participant(room, pid)
+                participant = room.find_participant(pid)
                 if participant is not None and participant.connection_status == "CONNECTED":
                     eligible.append(pid)
             return eligible
@@ -339,7 +336,7 @@ class RulesEngine:
         room.turn_phase = TurnPhase.WAIT_ROLL
         room.pending_dice = None
         room.consecutive_pairs = 0
-        winner = self._find_participant(room, winner_id)
+        winner = room.find_participant(winner_id)
         assert winner is not None
         room.jail_attempts_left = 3 if self._count_in_jail(winner) == 4 else 1
 
@@ -409,7 +406,7 @@ class RulesEngine:
                 "Initial roll is only allowed during INITIAL_ROLL phase.",
                 related_event="match.roll_initial",
             )
-        participant = self._find_participant(room, participant_id)
+        participant = room.find_participant(participant_id)
         if participant is None or participant.connection_status != "CONNECTED":
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
@@ -598,6 +595,7 @@ class RulesEngine:
                 turn_phase=TurnPhase.WAIT_ACTION,
             )
 
+        actor_attempts_left = room.jail_attempts_left
         next_id = self._advance_turn(room)
         return DiceRollOutcome(
             participant_id=participant_id,
@@ -605,7 +603,7 @@ class RulesEngine:
             dice=dice,
             is_pair=is_pair,
             consecutive_pairs=0,
-            jail_attempts_left=room.jail_attempts_left,
+            jail_attempts_left=actor_attempts_left,
             has_legal_moves=False,
             turn_phase=TurnPhase.WAIT_ROLL,
             next_participant_id=next_id,
@@ -947,7 +945,7 @@ class RulesEngine:
 
         from_node = token.node_id
         token.node_id = "META"
-        token.steps_from_salida = 71
+        token.steps_from_salida = STEPS_TO_META
         token.is_finished = True
         moved = [
             {
@@ -956,7 +954,7 @@ class RulesEngine:
                 "color": actor.color.value,
                 "from_node_id": from_node,
                 "to_node_id": "META",
-                "steps_from_salida": 71,
+                "steps_from_salida": STEPS_TO_META,
             }
         ]
 
