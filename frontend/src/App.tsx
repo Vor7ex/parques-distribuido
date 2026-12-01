@@ -15,33 +15,57 @@ const TITLE_LETTERS = [
   { id: 'letter-s', char: 'S' },
 ] as const;
 
-interface SessionBarProps {
-  username: string;
+interface NavbarProps {
+  session: { username: string } | null;
   isConnected: boolean;
   onLogout: () => void;
+  isCompact?: boolean;
 }
 
-function SessionBar({ username, isConnected, onLogout }: SessionBarProps) {
+function Navbar({ session, isConnected, onLogout, isCompact }: NavbarProps) {
   return (
-    <div className={`tactile-card ${styles.sessionBar}`}>
-      <div className={styles.sessionIdentity}>
-        <span
-          className={`tactile-dot ${
-            isConnected ? 'tactile-dot--success' : 'tactile-dot--warning'
-          }`}
-          aria-hidden="true"
-        />
-        <span className={styles.sessionName}>{username}</span>
+    <header
+      className={`${styles.navbar} ${isCompact ? styles.navbarCompact : ''}`}
+      role="banner"
+    >
+      <div className={styles.navContainer}>
+        <div className={styles.navBrand}>
+          <h1 className={styles.logo} aria-label="Parqués">
+            {TITLE_LETTERS.map((letter, index) => (
+              <span
+                key={letter.id}
+                className={styles.legoLetter}
+                style={{ '--letter-index': index } as React.CSSProperties}
+                aria-hidden="true"
+              >
+                {letter.char}
+              </span>
+            ))}
+          </h1>
+        </div>
+        {session && (
+          <div className={styles.navUserSection}>
+            <div className={styles.sessionIdentity}>
+              <span
+                className={`tactile-dot ${
+                  isConnected ? 'tactile-dot--success' : 'tactile-dot--warning'
+                }`}
+                aria-hidden="true"
+              />
+              <span className={styles.sessionName}>{session.username}</span>
+            </div>
+            <button
+              type="button"
+              disabled={!isConnected}
+              className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
+              onClick={onLogout}
+            >
+              Cerrar sesión
+            </button>
+          </div>
+        )}
       </div>
-      <button
-        type="button"
-        disabled={!isConnected}
-        className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
-        onClick={onLogout}
-      >
-        Cerrar sesión
-      </button>
-    </div>
+    </header>
   );
 }
 
@@ -56,44 +80,29 @@ function AppContent() {
   const shellClassName = showMatchView
     ? `${styles.shell} ${styles.shellMatch}`
     : styles.shell;
-  const headerClassName = [
-    styles.header,
-    state.session ? styles.headerWithSession : '',
-    showMatchView ? styles.headerCompact : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
   const mainClassName = showMatchView
     ? `${styles.main} ${styles.mainMatch}`
     : styles.main;
 
   return (
-    <div className={shellClassName}>
-      <header className={headerClassName}>
-        <h1 className={styles.logo} aria-label="Parqués">
-          {TITLE_LETTERS.map((letter) => (
-            <span key={letter.id} className={styles.legoLetter} aria-hidden="true">
-              {letter.char}
-            </span>
-          ))}
-        </h1>
-        {state.session && (
-          <SessionBar
-            username={state.session.username}
-            isConnected={isConnected}
-            onLogout={() => sendEvent('auth.logout', {})}
-          />
-        )}
-      </header>
-      <main className={mainClassName}>
-        {!state.session ? (
-          <AuthPanel />
-        ) : showMatchView ? (
-          <MatchView />
-        ) : (
-          <LobbyPanel />
-        )}
-      </main>
+    <div className={styles.appRoot}>
+      <Navbar
+        session={state.session}
+        isConnected={isConnected}
+        onLogout={() => sendEvent('auth.logout', {})}
+        isCompact={showMatchView}
+      />
+      <div className={shellClassName}>
+        <main className={mainClassName}>
+          {!state.session ? (
+            <AuthPanel />
+          ) : showMatchView ? (
+            <MatchView />
+          ) : (
+            <LobbyPanel />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

@@ -1612,4 +1612,56 @@ describe('services/mockServer (T016)', () => {
     expect(pair3?.payload.consecutive_pairs).toBe(3);
     expect(pair3?.payload.turn_phase).toBe('WAIT_CROWN_CHOICE');
   });
+
+  it('advances turn on 60s timeout with reason TIMEOUT and notice text', () => {
+    vi.useFakeTimers();
+    try {
+      const { server, messages } = createTestHarness([
+        [6, 5],
+        [2, 1],
+      ]);
+
+      const loginUser = (username: string) => {
+        server.send(buildClientEnvelope('auth.register', { username, password: 'secret-password' }));
+        server.send(buildClientEnvelope('auth.login', { username, password: 'secret-password' }));
+        const auth = [...messages].reverse().find(
+          (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+            m.event === 'auth.authenticated' && m.payload.username === username,
+        );
+        return auth!.payload.session_token;
+      };
+
+      const tokenAna = loginUser('ana');
+      const tokenLuis = loginUser('luis');
+
+      server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+      server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+      server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+      server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+
+      server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+      const syncReq = messages.find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+          m.event === 'time.sync_request',
+      )!;
+      server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+      server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+      server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+      server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+      // Ana is in turn with 60s timer running. Advance 60_000 ms:
+      vi.advanceTimersByTime(60_000);
+
+      const timeoutTurn = [...messages].reverse().find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'match.turn_changed' }> =>
+          m.event === 'match.turn_changed' && m.payload.reason === 'TIMEOUT',
+      );
+      expect(timeoutTurn).not.toBeUndefined();
+      expect(timeoutTurn?.payload.active_color).toBe('YELLOW');
+      expect(timeoutTurn?.payload.reason).toBe('TIMEOUT');
+      expect(timeoutTurn?.payload.notice_text).toContain('agotó el tiempo');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

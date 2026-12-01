@@ -347,30 +347,32 @@ export function MatchView() {
         serverErrorMessage={lastError?.message ?? null}
       />
       <div className={styles.layout}>
-        <BoardSvg
-          tokens={match.tokens}
-          participants={room.participants}
-          localParticipantId={derived.localParticipantId}
-          activeParticipantId={derived.activeMatchFields.activeParticipantId}
-          activeColor={derived.activeMatchFields.activeColor}
-          turnPhase={derived.activeMatchFields.turnPhase}
-          pendingDice={derived.activeMatchFields.pendingDice}
-          recommendedMoves={
-            isRecommendationVisible ? derived.recommendedMoves : undefined
-          }
-          lastMovedTokens={match.finished ? undefined : match.lastMovedTokens}
-          diceOverlay={displayedDice}
-          diceOverlayColor={diceOverlayColor}
-          isDiceRolling={isDiceRolling}
-          onMoveTokens={handleMoveTokens}
-          onJailExitAll={() =>
-            sendEvent('match.jail_choice', { choice: 'EXIT_ALL' })
-          }
-          onJailSingleMove={handleJailSingleMove}
-          onCrownToken={handleCrownToken}
-          onStagedMoveChange={setIsMoveStaged}
-          resetStagedRef={resetStagedRef}
-        />
+        <div className={styles.boardSection}>
+          <BoardSvg
+            tokens={match.tokens}
+            participants={room.participants}
+            localParticipantId={derived.localParticipantId}
+            activeParticipantId={derived.activeMatchFields.activeParticipantId}
+            activeColor={derived.activeMatchFields.activeColor}
+            turnPhase={derived.activeMatchFields.turnPhase}
+            pendingDice={derived.activeMatchFields.pendingDice}
+            recommendedMoves={
+              isRecommendationVisible ? derived.recommendedMoves : undefined
+            }
+            lastMovedTokens={match.finished ? undefined : match.lastMovedTokens}
+            diceOverlay={displayedDice}
+            diceOverlayColor={diceOverlayColor}
+            isDiceRolling={isDiceRolling}
+            onMoveTokens={handleMoveTokens}
+            onJailExitAll={() =>
+              sendEvent('match.jail_choice', { choice: 'EXIT_ALL' })
+            }
+            onJailSingleMove={handleJailSingleMove}
+            onCrownToken={handleCrownToken}
+            onStagedMoveChange={setIsMoveStaged}
+            resetStagedRef={resetStagedRef}
+          />
+        </div>
         <div className={styles.sidebar}>
           <DiceControls
             isConnected={isConnected && !match.finished}

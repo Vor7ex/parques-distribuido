@@ -327,10 +327,46 @@ export function createMockEngine(
     return captures;
   };
 
+  let turnTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTurnTimer = () => {
+    if (turnTimeout !== null) {
+      clearTimeout(turnTimeout);
+      turnTimeout = null;
+    }
+  };
+
+  const scheduleTurnTimer = (delayMs: number) => {
+    clearTurnTimer();
+    turnTimeout = setTimeout(() => {
+      handleTurnTimeout();
+    }, delayMs);
+  };
+
+  const handleTurnTimeout = () => {
+    if (room.status !== 'IN_PROGRESS' || !room.matchId) {
+      return;
+    }
+    const currentActiveId = room.turnOrder[room.activeTurnIndex];
+    const currentActive = room.participants.find(
+      (p) => p.participantId === currentActiveId,
+    );
+    room.pendingDice = null;
+    advanceTurn(
+      'TIMEOUT',
+      null,
+      currentActive
+        ? `${currentActive.displayName} agotó el tiempo de turno (60s); pasa el turno.`
+        : undefined,
+    );
+  };
+
   const advanceTurn = (
-    reason: 'NORMAL' | 'PAIRS_RETAIN' | 'NO_LEGAL_MOVES',
+    reason: 'NORMAL' | 'PAIRS_RETAIN' | 'NO_LEGAL_MOVES' | 'TIMEOUT',
     requestId?: string | null,
+    customNoticeText?: string,
   ): void => {
+    clearTurnTimer();
     if (reason !== 'PAIRS_RETAIN') {
       room.activeTurnIndex =
         (room.activeTurnIndex + 1) % room.turnOrder.length;
@@ -339,13 +375,20 @@ export function createMockEngine(
     }
     room.turnPhase = 'WAIT_ROLL';
     room.pendingDice = null;
-    room.turnDeadlineMs = now() + 60_000;
 
     const activeId = room.turnOrder[room.activeTurnIndex];
     const active = room.participants.find((p) => p.participantId === activeId);
     if (!active || !active.color) {
       return;
     }
+
+    if (!active.isBot) {
+      room.turnDeadlineMs = now() + 60_000;
+      scheduleTurnTimer(60_000);
+    } else {
+      room.turnDeadlineMs = null;
+    }
+
     emit({
       event: 'match.turn_changed',
       delivery: 'broadcast',
@@ -360,7 +403,7 @@ export function createMockEngine(
         jail_attempts_left: room.jailAttemptsLeft,
         consecutive_pairs: room.consecutivePairs,
         reason,
-        notice_text: `Turno de ${active.displayName}.`,
+        notice_text: customNoticeText ?? `Turno de ${active.displayName}.`,
       },
     });
   };
@@ -370,6 +413,7 @@ export function createMockEngine(
     reason: 'FOUR_TOKENS_META' | 'DEFAULT_DISCONNECT',
     requestId?: string | null,
   ): void => {
+    clearTurnTimer();
     if (!winner.color || !room.matchId) {
       return;
     }
@@ -786,6 +830,9 @@ export function createMockEngine(
         (p) => p.participantId === winnerId,
       );
       if (winner?.color) {
+        if (!winner.isBot) {
+          scheduleTurnTimer(60_000);
+        }
         emit({
           event: 'match.turn_changed',
           delivery: 'broadcast',
@@ -2178,9 +2225,15 @@ export function createMockEngine(
     const { syncPendingUserIds, ...restRoom } = cloned.room;
     Object.assign(room, restRoom);
     room.syncPendingUserIds = new Set(syncPendingUserIds);
+    clearTurnTimer();
+    if (room.status === 'IN_PROGRESS' && room.turnDeadlineMs !== null) {
+      const remainingMs = Math.max(0, room.turnDeadlineMs - now());
+      scheduleTurnTimer(remainingMs);
+    }
   };
 
   const resetRoom = (): void => {
+    clearTurnTimer();
     Object.assign(room, createEmptyRoomState());
   };
 
@@ -2192,6 +2245,7 @@ export function createMockEngine(
     },
     disconnect: () => {
       connected = false;
+      clearTurnTimer();
       emitStatus('disconnected');
     },
     send,

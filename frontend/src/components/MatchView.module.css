@@ -1,23 +1,60 @@
 .wrapper {
   width: 100%;
-  display: grid;
-  gap: 0.65rem;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
 .layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--sidebar-width, 340px);
-  gap: 1.5rem;
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-height: calc(100dvh - 65px);
   align-items: stretch;
 }
 
+.boardSection {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem 1.5rem;
+}
+
 .sidebar {
+  position: relative;
+  width: 360px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 0.9rem;
-  width: var(--sidebar-width, 340px);
-  height: 100%;
+  gap: 1.25rem;
+  padding: 1.25rem 1.5rem;
+  background-color: var(--bg-surface);
+  border-left: 2.5px solid var(--ink);
+  box-shadow:
+    inset 2px 0 0 rgb(255 255 255 / 80%),
+    -4px 0 0 var(--surface-ledge);
+  box-sizing: border-box;
+}
+
+.sidebar::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: -6.5px;
+  width: 6.5px;
+  height: 10px;
+  background: linear-gradient(
+    to right,
+    var(--surface-ledge) 0px,
+    var(--surface-ledge) 4px,
+    var(--ink) 4px,
+    var(--ink) 6.5px
+  );
+  z-index: 31;
+  pointer-events: none;
 }
 
 .victoryOverlay {
@@ -151,8 +188,24 @@
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 960px) {
   .layout {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+    min-height: auto;
+  }
+  .boardSection {
+    padding: 0.75rem 0.5rem;
+  }
+  .sidebar {
+    width: 100%;
+    border-left: none;
+    border-top: 2.5px solid var(--ink);
+    box-shadow:
+      inset 0 2px 0 rgb(255 255 255 / 80%),
+      0 -4px 0 var(--surface-ledge);
+    padding: 1.25rem 1rem;
+  }
+  .sidebar::before {
+    display: none;
   }
 }
