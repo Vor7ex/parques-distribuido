@@ -11,16 +11,18 @@ Cliente-Servidor desacoplada por eventos: un **backend autoritativo en Python** 
 Sockets TCP/IP (WebSocket RFC 6455)** con semáforo de turnos, sincronización de relojes mediante
 **Algoritmo de Berkeley**, un **grafo dirigido con listas de adyacencia** de 101 nodos (`68`
 externas + `28` en 4 pasillos + `4` cárceles + `1` `META` central), recomendador heurístico
-justificado, Bots autónomos y persistencia desacoplada vía patrón Repository; y un **frontend web en
-React + TypeScript** que renderiza el tablero SVG interactivo, envía eventos de carga mínima y
-procesa respuestas clasificadas explícitamente como `unicast` y `broadcast`.
+justificado, Bots autónomos, persistencia desacoplada vía patrón Repository y manejo centralizado
+de errores mediante **Global Exception Handler + Domain Exceptions** (`DomainError` → `server.error`
+por `unicast`); y un **frontend web en React + TypeScript** que renderiza el tablero SVG
+interactivo, envía eventos de carga mínima y procesa respuestas clasificadas explícitamente como
+`unicast` y `broadcast`.
 
 ## Technical Context
 
 **Language/Version**: Backend Python `>= 3.11` (entorno verificado: `Python 3.14.10`); Frontend React `19` + TypeScript `~5.x` sobre Node.js `>= 20` (`v24.13.1`, `npm 11.10.1`).
 
 **Primary Dependencies**:
-- Backend: Biblioteca estándar de Python (`socket`, `threading`, `hashlib`, `secrets`, `json`, `sqlite3`, `uuid`, `time`) sin frameworks web opacos sobre hilos/sockets; adaptador opcional `psycopg` si se configura PostgreSQL (`RD-01`).
+- Backend: Biblioteca estándar de Python (`socket`, `threading`, `hashlib`, `secrets`, `json`, `sqlite3`, `uuid`, `time`) sin frameworks web opacos sobre hilos/sockets, junto con `websockets>=15.0` (`ServerConnection` síncrono basado en hilos sobre TCP propio) y `jsonschema>=4.19` para validación de contratos; adaptador opcional `psycopg` si se configura PostgreSQL (`RD-01`).
 - Frontend: `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `typescript`; SVG nativo + Pointer Events para tablero interactivo (selección y arrastre `IE-01`).
 
 **Storage**: `SQLite3` por defecto tras interfaz abstracta Repository (`UserRepository`, `MatchRepository`) intercambiable por `PostgreSQL` u otro motor sin modificar la lógica del juego (`RD-01`, `IE-03`).
@@ -86,14 +88,15 @@ backend/
 ├── requirements-dev.txt
 ├── src/
 │   ├── __init__.py
-│   ├── server.py                  # Punto de entrada CLI y bucle accept() con hilos
+│   ├── server.py                  # Composition Root (create_server), punto de entrada CLI y bucle accept() con hilos
 │   ├── config.py                  # Host, puerto, ruta BD, timeout 60s
 │   ├── network/
-│   │   ├── websocket_framing.py   # Handshake RFC 6455 + encode/decode JSON sobre socket TCP
-│   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock
-│   │   └── dispatcher.py          # Enrutamiento explícito unicast / broadcast y validación de schema
+│   │   ├── websocket_framing.py   # Canal JSON sobre socket TCP vía ServerConnection (RFC 6455)
+│   │   ├── client_thread.py       # Hilo por cliente, try/except/finally anti-deadlock para caídas de red
+│   │   └── dispatcher.py          # Session Guard centralizado (requires_auth=True, current_session), Global Exception Handler y enrutamiento unicast/broadcast
 │   ├── domain/
 │   │   ├── enums.py               # PlayerColor, RoomStatus, TurnPhase, NodeType, ErrorCode
+│   │   ├── exceptions.py          # DomainError(code: ErrorCode, message: str) para invariantes y reglas de negocio
 │   │   ├── board_graph.py         # Grafo dirigido de 101 nodos y listas de adyacencia por color
 │   │   ├── entities.py            # Token, Participant, GameRoom, MatchRecord
 │   │   ├── rules_engine.py        # Reglas deterministas (cárcel, pares, suma/división, capturas, 3 pares, meta)
@@ -105,7 +108,7 @@ backend/
 │   │   └── bot_player.py          # Ejecución autónoma de turno Bot y avisos (RF-12)
 │   ├── repositories/
 │   │   ├── base.py                # Protocol/ABC UserRepository y MatchRepository (RD-01)
-│   │   ├── sqlite_repo.py         # Implementación SQLite portable por defecto
+│   │   ├── sqlite_repo.py         # Implementación SQLite portable (traduce errores técnicos de BD a DomainError)
 │   │   └── memory_repo.py         # Implementación en memoria para pruebas rápidas
 │   └── services/
 │       ├── auth_service.py        # Registro, login y PBKDF2-SHA256 con salt (RF-01, RNF-01)
@@ -162,6 +165,13 @@ docs/
 ```
 
 **Structure Decision**: Aplicación web desacoplada en dos proyectos hermanos (`backend/` en Python puro con hilos/sockets y `frontend/` en React + TypeScript) conectados mediante el contrato formal en [contracts/events-protocol.md](contracts/events-protocol.md), permitiendo desarrollo paralelo desde el primer día más `docs/` para cumplir las entregas académicas de arquitectura y trazabilidad IA.
+
+### Convención de Enrutamiento, Session Guard y Composition Root (Backend)
+
+Todo nuevo grupo de eventos en `backend/src/` DEBE seguir esta convención para mantener seguridad uniforme y cero duplicación:
+1. **Session Guard centralizado (`dispatcher.py`)**: `EventDispatcher.register_handler(..., requires_auth=True)` exige sesión activa y coincidencia de `socket_id` por defecto (solo `auth.register` y `auth.login` usan `requires_auth=False`). Los handlers protegidos NO deben repetir llamadas manuales a `auth_service.validate_session(...)`; consumen la sesión ya validada mediante `disp.current_session`.
+2. **Funciones de enlace (`register_*_handlers`)**: cada bloque funcional expone una función `register_<modulo>_handlers(dispatcher, ...)` que adapta sobres JSON hacia la capa `services/` y decide `send_unicast` vs `send_broadcast`.
+3. **Composition Root único (`backend/src/server.py`)**: toda instancia de servicio/repositorio y toda llamada `register_*_handlers(...)` se ensambla explícitamente dentro de `create_server(config)` (reutilizada por `main()` y pruebas E2E).
 
 ## Complexity Tracking
 

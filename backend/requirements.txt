@@ -1,0 +1,8 @@
+# Runtime dependencies for Sistema de Parqués Distribuido (Backend).
+# Core concurrency/transport uses Python >= 3.11 standard library (socket, threading,
+# hashlib, secrets, json, sqlite3, uuid, time, pathlib), plus WebSocket framing
+# and JSON Schema contract validation in dispatcher.py:
+websockets>=15.0
+jsonschema>=4.19
+# Optional PostgreSQL adapter (RD-01):
+# psycopg[binary]>=3.2
