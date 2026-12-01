@@ -19,9 +19,9 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: 140px;
-  min-width: 140px;
-  max-width: 140px;
+  width: 150px;
+  min-width: 150px;
+  max-width: 150px;
   flex-shrink: 0;
   padding: 0.6rem 0;
   align-items: flex-end;
@@ -31,17 +31,17 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: 140px;
-  min-width: 140px;
-  max-width: 140px;
+  width: 150px;
+  min-width: 150px;
+  max-width: 150px;
   flex-shrink: 0;
   padding: 0.6rem 0;
   align-items: flex-start;
 }
 
 .badgeSpacer {
-  width: 140px;
-  height: 2.6rem;
+  width: 150px;
+  height: 56px;
   visibility: hidden;
 }
 
@@ -49,14 +49,17 @@
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  width: 140px;
-  min-width: 140px;
-  max-width: 140px;
-  padding: 0.35rem 0.55rem;
+  width: 150px;
+  min-width: 150px;
+  max-width: 150px;
+  height: 56px;
+  min-height: 56px;
+  max-height: 56px;
+  padding: 0.35rem 0.6rem;
   border-radius: var(--radius-md);
   border: 2px solid var(--ink);
   background-color: var(--bg-surface);
-  box-shadow: 0 2px 0 var(--surface-ledge);
+  box-shadow: 0 3px 0 var(--surface-ledge);
   box-sizing: border-box;
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
@@ -69,7 +72,7 @@
 .playerBadgeActive {
   border-width: 2.5px;
   transform: translateY(-1px);
-  box-shadow: 0 3px 0 var(--surface-ledge), 0 0 0 2px var(--focus-ring);
+  box-shadow: 0 4px 0 var(--surface-ledge), 0 0 0 2px var(--focus-ring);
   background-color: var(--bg-surface);
 }
 
@@ -112,8 +115,9 @@
 .badgeTags {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+  height: 18px;
 }
 
 .playerBadgeRight .badgeTags {
@@ -123,9 +127,9 @@
 .tag {
   display: inline-flex;
   align-items: center;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 800;
-  padding: 0.12rem 0.45rem;
+  padding: 0.08rem 0.38rem;
   border-radius: var(--radius-sm);
   border: 1.5px solid #1e1915;
   color: #1e1915;
@@ -146,6 +150,11 @@
 
 .tagOffline {
   background-color: var(--status-danger-soft);
+}
+
+.tagColor {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 @media (max-width: 900px) {

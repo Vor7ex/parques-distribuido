@@ -98,6 +98,8 @@ function ExternalPlayerBadge({
   if (isDisconnected) titleParts.push('Desconectado');
 
   const isRtl = align === 'right';
+  const hasStatusTag =
+    isLocal || isActive || participant.is_bot || isDisconnected;
 
   return (
     <div
@@ -114,7 +116,7 @@ function ExternalPlayerBadge({
     >
       <ParquesTokenIcon
         color={color}
-        size={28}
+        size={26}
         ariaLabel={`Ficha ${COLOR_ORDER_LABELS[color]}`}
       />
       <div className={styles.badgeBody}>
@@ -135,6 +137,11 @@ function ExternalPlayerBadge({
           )}
           {isDisconnected && (
             <span className={`${styles.tag} ${styles.tagOffline}`}>Desc.</span>
+          )}
+          {!hasStatusTag && (
+            <span className={`${styles.tag} ${styles.tagColor}`}>
+              {COLOR_ORDER_LABELS[color]}
+            </span>
           )}
         </div>
       </div>

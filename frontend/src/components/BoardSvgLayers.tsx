@@ -92,26 +92,43 @@ const JAIL_ROTATION_DEG: Record<string, number> = {
   GREEN: 90,
 };
 
-function buildJailPath(h: number, rAccordion: number, rOuter: number): string {
+export function buildJailOuterPath(h = 120, rOuter = 20): string {
   return [
-    `M ${-h + rAccordion} ${-h}`,
+    `M -60 ${-h}`,
     `L ${h} ${-h}`,
     `L ${h} ${h - rOuter}`,
     `A ${rOuter} ${rOuter} 0 0 1 ${h - rOuter} ${h}`,
     `L ${-h} ${h}`,
-    `L ${-h} ${-h + rAccordion}`,
-    `A ${rAccordion} ${rAccordion} 0 0 1 ${-h + rAccordion} ${-h}`,
+    `L ${-h} -60`,
+    `A 60 60 0 0 1 -60 ${-h}`,
     'Z',
   ].join(' ');
 }
 
+export function buildJailInnerPath(h = 120, bandWidth = 18, rOuterIn = 12): string {
+  const hi = h - bandWidth;
+  const rIn = 60 - bandWidth;
+  return [
+    `M -60 ${-hi}`,
+    `L ${hi} ${-hi}`,
+    `L ${hi} ${hi - rOuterIn}`,
+    `A ${rOuterIn} ${rOuterIn} 0 0 1 ${hi - rOuterIn} ${hi}`,
+    `L ${-hi} ${hi}`,
+    `L ${-hi} -60`,
+    `A ${rIn} ${rIn} 0 0 1 -60 ${-hi}`,
+    'Z',
+  ].join(' ');
+}
+
+function buildJailPath(h: number, _rAccordion = 60, rOuter = 20): string {
+  return buildJailOuterPath(h, rOuter);
+}
+
 function JailCellExtras({ node }: { node: BoardNodeLayout }) {
-  const inset = 16;
-  const hi = node.width / 2 - inset;
   const rot = node.ownerColor ? (JAIL_ROTATION_DEG[node.ownerColor] ?? 0) : 0;
   return (
     <path
-      d={buildJailPath(hi, 60, 12)}
+      d={buildJailInnerPath(node.width / 2, 18, 12)}
       transform={`rotate(${rot})`}
       fill="#fbf8f1"
       stroke="#1e1915"
@@ -686,7 +703,6 @@ export function JailExitOverlayLayer({
   const jailRot = node.ownerColor
     ? (JAIL_ROTATION_DEG[node.ownerColor] ?? 0)
     : 0;
-  const innerHalf = node.width / 2 - 16;
 
   return (
     <g
@@ -710,7 +726,7 @@ export function JailExitOverlayLayer({
     >
       <path
         className={styles.targetPulse}
-        d={buildJailPath(innerHalf, 60, 12)}
+        d={buildJailInnerPath(node.width / 2, 18, 12)}
         fill="#f59e0b"
         fillOpacity={0.22}
         stroke="#b45309"
