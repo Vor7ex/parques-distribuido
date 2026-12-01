@@ -1527,4 +1527,89 @@ describe('services/mockServer (T016)', () => {
     );
     expect(overshootMove?.payload.moved_tokens[0].to_node_id).toBe('META');
   });
+
+  it('does not count the first pair used to exit jail towards consecutive pairs to crown', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [5, 5], // First pair to exit jail (should have consecutive_pairs: 0)
+      [4, 4], // First pair on board (consecutive_pairs: 1)
+      [3, 3], // Second pair on board (consecutive_pairs: 2)
+      [2, 2], // Third pair on board (consecutive_pairs: 3 -> WAIT_CROWN_CHOICE)
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(buildClientEnvelope('auth.register', { username, password: 'secret-password' }));
+      server.send(buildClientEnvelope('auth.login', { username, password: 'secret-password' }));
+      const auth = [...messages].reverse().find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+          m.event === 'auth.authenticated' && m.payload.username === username,
+      );
+      return auth!.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    )!;
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    // 1) Roll [5, 5] to exit jail for the first time
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    const exitRoll = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(exitRoll?.payload.dice).toEqual([5, 5]);
+    expect(exitRoll?.payload.is_pair).toBe(true);
+    // El primer par para salir de la cárcel NO cuenta para la racha de pares
+    expect(exitRoll?.payload.consecutive_pairs).toBe(0);
+
+    server.send(
+      buildClientEnvelope(
+        'match.jail_choice',
+        { choice: 'EXIT_ALL' },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    // 2) Roll [4, 4] on the board (first real pair in play)
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    const pair1 = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(pair1?.payload.consecutive_pairs).toBe(1);
+    server.send(buildClientEnvelope('match.move_token', { moves: [{ token_id: 0, to_node_id: 'TRACK_08' }] }, { sessionToken: tokenAna }));
+
+    // 3) Roll [3, 3] on the board (second pair in play)
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    const pair2 = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(pair2?.payload.consecutive_pairs).toBe(2);
+    server.send(buildClientEnvelope('match.move_token', { moves: [{ token_id: 1, to_node_id: 'TRACK_06' }] }, { sessionToken: tokenAna }));
+
+    // 4) Roll [2, 2] on the board (third pair in play -> triggers WAIT_CROWN_CHOICE!)
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    const pair3 = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(pair3?.payload.consecutive_pairs).toBe(3);
+    expect(pair3?.payload.turn_phase).toBe('WAIT_CROWN_CHOICE');
+  });
 });

@@ -16,6 +16,7 @@
 | **5** | **Interfaz del Tablero (UX)** | Píldora flotante `"Primer dado (+X) aplicado..."` sobre el borde inferior del SVG tapando casillas. | Se elimina la píldora flotante del tablero para no tapar casillas. El botón "Deshacer movimiento" se ubica en el panel lateral de controles y atajo con `Escape`. |
 | **6** | **Obligación de ambos dados y Exceso a META** | Se permitía seleccionar y mover un solo dado voluntariamente aunque la suma fuera legal. | **Forzado a mover ambos dados** si es legalmente posible (`MOVE_SUM` o `MOVE_SPLIT`). **Excepción**: Si la suma se pasa de `META`, se autoriza usar un solo dado que entre o se acerque sin pasarse (`MOVE_SINGLE`), perdiéndose el otro dado. |
 | **7** | **Tirada de 1 solo dado en Recta Final (Schema Change)** | El esquema exigía estrictamente 2 dados (`minItems: 2, maxItems: 2`). | **Modificación en esquema JSON**: `"minItems": 1, "maxItems": 2` en `dice` de `match.dice_rolled` y `match.move_recommendation`. Aplica cuando quedan 3 fichas en `META` y la última está a $\le 6$ casillas de coronar. |
+| **8** | **Primer par para salir de cárcel la primera vez** | Se contabilizaba como 1er par de la racha hacia la meta (`consecutive_pairs = 1`). | **NO CUENTA para los 3 pares seguidos hacia la meta**: el par de apertura inicial solo libera las 4 fichas a Salida (`consecutive_pairs = 0`). La racha hacia la meta se acumula a partir de los tiros siguientes con fichas en juego. |
 
 ---
 
@@ -52,6 +53,9 @@
   - Al no haber fichas en el tablero para mover, la salida de la única ficha a Salida concluye el movimiento y permite volver a lanzar dados por el par.
 
 ### 2.4. Tres Pares Consecutivos y Coronación al Cielo sin Pérdida de Turno
+- **Primer par para salir de la cárcel inicial NO cuenta**:
+  - El par obtenido para salir de la cárcel por primera vez al iniciar la partida (liberar las 4 fichas a Salida) no cuenta para la racha de 3 pares seguidos para coronar al cielo (`consecutive_pairs` permanece en 0).
+  - El jugador conserva el turno por haber sacado pares (`reason = 'PAIRS_RETAIN'`), pero el conteo hacia la meta comenzará a acumularse únicamente a partir de sus siguientes lanzamientos con fichas en juego.
 - **Comportamiento al alcanzar 3 pares**:
   - Al obtener el tercer par consecutivo en el mismo turno, `turn_phase` pasa a `WAIT_CROWN_CHOICE`.
   - El jugador selecciona cualquier ficha no coronada para enviarla directamente a `META`.

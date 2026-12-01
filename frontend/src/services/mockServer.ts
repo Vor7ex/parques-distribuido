@@ -98,6 +98,7 @@ interface MockParticipant {
   connectionStatus: 'CONNECTED' | 'DISCONNECTED';
   tokens: MockToken[];
   capturesMade: number;
+  hasExitedJailFirstTime?: boolean;
 }
 
 interface RoomState {
@@ -1213,6 +1214,7 @@ export function createMockEngine(
       if (participant.color) {
         participant.tokens = createInitialTokens(participant.color);
         participant.capturesMade = 0;
+        participant.hasExitedJailFirstTime = false;
       }
     }
 
@@ -1390,7 +1392,15 @@ export function createMockEngine(
 
       if (allInJail) {
         if (isPair) {
-          room.consecutivePairs += 1;
+          const isFirstJailExit =
+            !participant.hasExitedJailFirstTime && inJail.length === 4;
+          if (isFirstJailExit) {
+            participant.hasExitedJailFirstTime = true;
+            room.consecutivePairs = 0;
+          } else {
+            room.consecutivePairs += 1;
+          }
+
           if (room.consecutivePairs >= 3) {
             room.turnPhase = 'WAIT_CROWN_CHOICE';
             emit({

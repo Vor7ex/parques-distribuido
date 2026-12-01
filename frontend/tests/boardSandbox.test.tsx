@@ -21,7 +21,7 @@ describe('components/BoardSandbox', () => {
       screen.getByRole('img', { name: /tablero de parqués distribuido/i }),
     ).toBeInTheDocument();
 
-    // Activar pares forzados y sacar manualmente las 4 fichas de cárcel haciendo clic en la cárcel (1er par)
+    // Activar pares forzados y sacar manualmente las 4 fichas de cárcel (1er par de salida: NO cuenta para coronar)
     fireEvent.click(
       screen.getByRole('button', { name: /forzar pares: desactivado/i }),
     );
@@ -29,18 +29,30 @@ describe('components/BoardSandbox', () => {
     expect(
       screen.getByText(/¡sacaste par! saca tus fichas de la cárcel para empezar/i),
     ).toBeInTheDocument();
+    // El primer par para salir de la cárcel no cuenta para la racha de pares
+    expect(screen.queryByText(/pares seguidos/i)).not.toBeInTheDocument();
+
     const jailTarget = container.querySelector('[data-jail-exit-target="true"]');
     expect(jailTarget).not.toBeNull();
     fireEvent.click(jailTarget!);
 
-    // Conserva el turno tras sacar de cárcel; lanza 2do par y mueve ficha
+    // 1er par con fichas en juego en el tablero (acumula 1 par)
     fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
+    expect(screen.getByText(/1 pares seguidos/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /ficha 1 rojo/i }));
-    const validTargets = container.querySelectorAll('[data-valid-target="true"]');
-    expect(validTargets.length).toBeGreaterThan(0);
-    fireEvent.click(validTargets[0]!);
+    const validTargets1 = container.querySelectorAll('[data-valid-target="true"]');
+    expect(validTargets1.length).toBeGreaterThan(0);
+    fireEvent.click(validTargets1[0]!);
 
-    // 3er par consecutivo -> coronar ficha haciendo clic en la ficha sobre el tablero
+    // 2do par con fichas en juego en el tablero (acumula 2 pares)
+    fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
+    expect(screen.getByText(/2 pares seguidos/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /ficha 1 rojo/i }));
+    const validTargets2 = container.querySelectorAll('[data-valid-target="true"]');
+    expect(validTargets2.length).toBeGreaterThan(0);
+    fireEvent.click(validTargets2[0]!);
+
+    // 3er par con fichas en juego -> activa coronación al cielo (WAIT_CROWN_CHOICE)
     fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
     fireEvent.click(screen.getByRole('button', { name: /coronar ficha 1 rojo/i }));
 
@@ -48,7 +60,7 @@ describe('components/BoardSandbox', () => {
     expect(screen.getByText(/tu turno/i)).toBeInTheDocument();
     expect(screen.queryByText(/3 pares seguidos/i)).not.toBeInTheDocument();
 
-    // 4to par (1er par del nuevo ciclo): Ana sigue jugando y vuelve a acumular pares
+    // 4to par acumulado (1er par del nuevo ciclo tras coronar): Ana sigue jugando
     fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
     expect(screen.getByText(/1 pares seguidos/i)).toBeInTheDocument();
 

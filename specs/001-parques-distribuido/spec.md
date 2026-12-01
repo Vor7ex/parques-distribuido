@@ -248,7 +248,9 @@ calcula la probabilidad de victoria solicitada.
   - Cuando un participante tenga todas sus fichas activas restantes en la cárcel (sin fichas en recorrido
     en el tablero, por ejemplo las 4 en cárcel o 3 en meta/cielo y 1 en cárcel), dispone de hasta 3 intentos
     en su turno; al obtener pares, salen las fichas disponibles a su casilla de Salida y repite turno lanzando
-    de nuevo.
+    de nuevo. El primer par obtenido para salir de la cárcel la primera vez al iniciar la partida NO CUENTA para
+    la racha de 3 pares seguidos para salir al cielo (`consecutive_pairs` permanece en 0). La racha hacia la
+    coronación se contabiliza a partir de los pares obtenidos en los lanzamientos siguientes con fichas en juego.
   - Cuando tenga 2 o más fichas en la cárcel (y fichas en juego), al obtener pares la salida de fichas a Salida
     consume ambos dados (`EXIT_ALL`), concluyendo las jugadas de fichas del turno y repitiendo turno por pares.
   - Cuando tenga 1 ficha en la cárcel y al menos 1 ficha en juego en el tablero, al obtener pares el jugador

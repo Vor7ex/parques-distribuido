@@ -92,6 +92,13 @@
   transform: rotate(180deg);
 }
 
+.listWrapper {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 220px;
+}
+
 .list {
   list-style: none;
   margin: 0;
@@ -103,6 +110,18 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  overscroll-behavior: contain;
+}
+
+.topSpacer {
+  margin-top: auto;
+  min-height: 0;
+}
+
+.bottomAnchor {
+  height: 0;
+  min-height: 0;
+  visibility: hidden;
 }
 
 .item {
