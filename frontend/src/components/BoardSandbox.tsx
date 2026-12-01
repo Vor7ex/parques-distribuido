@@ -166,6 +166,82 @@ function setParticipantTokenPositions(
   });
 }
 
+function seedSandboxStats(snapshot: MockServerSnapshot): void {
+  const now = Date.now();
+  const extraUsers: MockServerSnapshot['users'] = [
+    [
+      'carlos',
+      {
+        userId: 'u-sandbox-carlos',
+        username: 'carlos',
+        password: 'password123',
+        matchesPlayed: 6,
+        matchesWon: 5,
+        history: [],
+      },
+    ],
+    [
+      'elena',
+      {
+        userId: 'u-sandbox-elena',
+        username: 'elena',
+        password: 'password123',
+        matchesPlayed: 4,
+        matchesWon: 2,
+        history: [],
+      },
+    ],
+  ];
+
+  for (const [key, user] of snapshot.users) {
+    if (key === 'ana') {
+      user.matchesPlayed = 4;
+      user.matchesWon = 3;
+      user.history = [
+        {
+          match_id: 'sb-m-3',
+          ended_at_ms: now - 3_600_000,
+          color: 'RED',
+          outcome: 'WON',
+          winner_name: 'ana',
+          tokens_in_meta: 4,
+        },
+        {
+          match_id: 'sb-m-2',
+          ended_at_ms: now - 7_200_000,
+          color: 'BLUE',
+          outcome: 'LOST',
+          winner_name: 'carlos',
+          tokens_in_meta: 2,
+        },
+        {
+          match_id: 'sb-m-1',
+          ended_at_ms: now - 86_400_000,
+          color: 'GREEN',
+          outcome: 'DISCONNECTED',
+          winner_name: 'luis',
+          tokens_in_meta: 1,
+        },
+      ];
+    } else if (key === 'luis') {
+      user.matchesPlayed = 5;
+      user.matchesWon = 2;
+    } else if (key === 'sofia') {
+      user.matchesPlayed = 3;
+      user.matchesWon = 1;
+    } else if (key === 'mateo') {
+      user.matchesPlayed = 0;
+      user.matchesWon = 0;
+    }
+  }
+
+  for (const [key, extra] of extraUsers) {
+    if (!snapshot.users.some(([k]) => k === key)) {
+      snapshot.users.push([key, extra]);
+    }
+  }
+}
+
 function placeTokensForScenario(
   snapshot: MockServerSnapshot,
   mode: ScenarioMode,
@@ -348,6 +424,7 @@ function setupSandboxEngine(
 
   const preSnapshot = engine.getSnapshot();
   placeTokensForScenario(preSnapshot, mode);
+  seedSandboxStats(preSnapshot);
   engine.restoreSnapshot(preSnapshot);
 
   if (mode !== 'INITIAL_ROLL') {

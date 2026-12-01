@@ -179,4 +179,149 @@ describe('App', () => {
       screen.getByRole('button', { name: /entrar a la sala/i }),
     ).toBeDisabled();
   });
+
+  it('opens StatsModal from lobby navbar, isolates stats errors, and closes on logout', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('tab', { name: /crear cuenta/i }));
+    await user.type(screen.getByLabelText(/usuario/i), 'ana');
+    await user.type(screen.getByLabelText(/^contraseña$/i), 'secreto123');
+    await user.type(
+      screen.getByLabelText(/^confirmar contraseña$/i),
+      'secreto123',
+    );
+    await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
+
+    const banner = screen.getByRole('banner');
+    const statsBtn = within(banner).getByRole('button', {
+      name: /estadísticas/i,
+    });
+    expect(statsBtn).toBeEnabled();
+
+    await user.click(statsBtn);
+    const dialog = screen.getByRole('dialog', { name: /estadísticas/i });
+    expect(within(dialog).getByText(/sin historial previo/i)).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole('tab', { name: /clasificación y jugadores/i }),
+    );
+    await user.type(
+      within(dialog).getByLabelText(/consultar jugador/i),
+      'noexiste',
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /^consultar$/i }),
+    );
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      /el jugador consultado no existe/i,
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: /cerrar/i }));
+    expect(
+      screen.queryByRole('dialog', { name: /estadísticas/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(statsBtn);
+    expect(
+      screen.getByRole('dialog', { name: /estadísticas/i }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(banner).getByRole('button', { name: /cerrar sesión/i }),
+    );
+    expect(
+      screen.queryByRole('dialog', { name: /estadísticas/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('hides Stats button during active match and shows it again after returning to lobby', async () => {
+    const user = userEvent.setup();
+    const ctrl = createControlledTransport();
+
+    render(<App transport={ctrl.transport} />);
+
+    act(() => {
+      ctrl.emit({
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: {
+          session_token: 'tok-1',
+          user_id: 'u-1',
+          username: 'ana',
+        },
+      });
+      ctrl.emit({
+        event: 'room.state_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          status: 'IN_PROGRESS',
+          locked: true,
+          host_user_id: 'u-1',
+          participants: [
+            {
+              participant_id: 'u-1',
+              display_name: 'ana',
+              is_bot: false,
+              color: 'RED',
+              connection_status: 'CONNECTED',
+            },
+            {
+              participant_id: 'u-2',
+              display_name: 'luis',
+              is_bot: false,
+              color: 'YELLOW',
+              connection_status: 'CONNECTED',
+            },
+          ],
+        },
+      });
+      ctrl.emit({
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-1',
+          started_at_ms: 120,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'u-2'],
+          tokens_snapshot: [],
+        },
+      });
+    });
+
+    const banner = screen.getByRole('banner');
+    expect(
+      within(banner).queryByRole('button', { name: /estadísticas/i }),
+    ).not.toBeInTheDocument();
+
+    act(() => {
+      ctrl.emit({
+        event: 'match.finished',
+        delivery: 'broadcast',
+        timestamp_ms: 200,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-1',
+          winner_participant_id: 'u-1',
+          winner_name: 'ana',
+          winner_color: 'RED',
+          finish_reason: 'FOUR_TOKENS_META',
+          summary: [],
+          room_unlocked: true,
+        },
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: /volver a la sala/i }));
+    expect(
+      within(screen.getByRole('banner')).getByRole('button', {
+        name: /estadísticas/i,
+      }),
+    ).toBeEnabled();
+  });
 });

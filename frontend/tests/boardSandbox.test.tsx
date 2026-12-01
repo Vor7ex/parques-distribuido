@@ -176,4 +176,27 @@ describe('components/BoardSandbox', () => {
       container.querySelectorAll('[data-token-color="GREEN"]').length,
     ).toBe(0);
   });
+
+  it('seeds mock stats data in BoardSandbox for inspecting StatsModal from lobby', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+
+    render(<BoardSandbox />);
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /victoria \(meta\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /volver a la sala/i }));
+    fireEvent.click(screen.getByRole('button', { name: /estadísticas/i }));
+
+    expect(
+      screen.getByRole('dialog', { name: /estadísticas/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Victoria')).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('tab', { name: /clasificación y jugadores/i }),
+    );
+    expect(screen.getByRole('button', { name: 'carlos' })).toBeInTheDocument();
+  });
 });

@@ -1019,4 +1019,54 @@ describe('state/gameStore (T017–T018)', () => {
     expect(expired.room.hostUserId).toBeNull();
     expect(expired.lastError?.code).toBe('UNAUTHENTICATED');
   });
+
+  it('clears lastError on stats.response and resets stats on auth.logged_out', () => {
+    let state = gameReducer(initialGameState, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'server.error',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: {
+          code: 'USER_NOT_FOUND',
+          message: 'El jugador consultado no existe.',
+          related_event: 'stats.query',
+        },
+      },
+    });
+    expect(state.lastError?.code).toBe('USER_NOT_FOUND');
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'stats.response',
+        delivery: 'unicast',
+        timestamp_ms: 110,
+        payload: {
+          personal_history: [],
+          leaderboard: [],
+          target_probability: {
+            username: 'ana',
+            matches_played: 2,
+            matches_won: 1,
+            win_probability_pct: 50,
+            has_history: true,
+          },
+        },
+      },
+    });
+    expect(state.lastError).toBeNull();
+    expect(state.stats?.target_probability.win_probability_pct).toBe(50);
+
+    state = gameReducer(state, {
+      type: 'SERVER_EVENT',
+      envelope: {
+        event: 'auth.logged_out',
+        delivery: 'unicast',
+        timestamp_ms: 120,
+        payload: { username: 'ana' },
+      },
+    });
+    expect(state.stats).toBeNull();
+  });
 });

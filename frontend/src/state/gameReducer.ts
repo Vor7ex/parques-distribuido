@@ -485,6 +485,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         stats: envelope.payload,
+        lastError: null,
       };
   }
 }

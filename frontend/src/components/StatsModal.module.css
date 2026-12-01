@@ -1,0 +1,327 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background-color: rgb(30 25 21 / 42%);
+  backdrop-filter: blur(3px);
+}
+
+.dialog {
+  width: min(100%, 680px);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.1rem 1.35rem;
+  border-bottom: 2px solid var(--border-subtle);
+}
+
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.iconBtn {
+  width: 2.35rem;
+  height: 2.35rem;
+  padding: 0;
+}
+
+.tabsWrap {
+  padding: 0.85rem 1.35rem 0;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  background-color: var(--bg-subtle);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+}
+
+.tab {
+  border: 2px solid transparent;
+  border-radius: 7px;
+  padding: 0.5rem 0.75rem;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--ink);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 70%),
+    0 2px 0 var(--surface-ledge);
+}
+
+.title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.loadingText {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.body {
+  padding: 1.2rem 1.35rem 1.35rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.probabilityCard {
+  padding: 0.85rem 1rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.probabilityHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.probabilityUser {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.probabilityPct {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--accent-primary);
+}
+
+.probabilityMeta {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.listRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.8rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: #ffffff;
+  font-size: 0.88rem;
+}
+
+.historyRow {
+  display: grid;
+  grid-template-columns: 7.75rem 5.25rem 1fr 3.25rem auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.outcomeBadge {
+  width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+@media (max-width: 600px) {
+  .historyRow {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .outcomeBadge {
+    width: auto;
+  }
+}
+
+.rank {
+  font-weight: 800;
+  color: var(--text-secondary);
+  min-width: 1.9rem;
+}
+
+.rowMain {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1;
+  min-width: 110px;
+}
+
+.rowName {
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.selfTag {
+  padding: 0.12rem 0.5rem;
+  font-size: 0.74rem;
+  background-color: var(--color-blue-soft);
+}
+
+.rowMeta {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.rowPct {
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.rowDate {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.colorTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.colorDot {
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+}
+
+.colorRED {
+  background-color: var(--color-red);
+}
+
+.colorYELLOW {
+  background-color: var(--color-yellow);
+}
+
+.colorBLUE {
+  background-color: var(--color-blue);
+}
+
+.colorGREEN {
+  background-color: var(--color-green);
+}
+
+.emptyText {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.searchForm {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  padding: 0.58rem 0.85rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: #ffffff;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.94rem;
+  box-shadow: inset 0 2px 0 rgb(30 25 21 / 6%);
+}
+
+.playerLink {
+  border: none;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 800;
+  color: var(--accent-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.playerLink:disabled {
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: default;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

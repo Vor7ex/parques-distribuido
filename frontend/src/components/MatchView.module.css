@@ -37,23 +37,18 @@
     inset 2px 0 0 rgb(255 255 255 / 80%),
     -4px 0 0 var(--surface-ledge);
   box-sizing: border-box;
+  margin-top: -4px;
+  padding-top: calc(1.25rem + 4px);
 }
 
 .sidebar::before {
   content: '';
   position: absolute;
   top: -8px;
-  left: -6.5px;
-  width: 6.5px;
+  left: -2.5px;
+  width: 2.5px;
   height: 10px;
-  background: linear-gradient(
-    to right,
-    var(--surface-ledge) 0px,
-    var(--surface-ledge) 4px,
-    var(--ink) 4px,
-    var(--ink) 6.5px
-  );
-  z-index: 31;
+  background-color: var(--ink);
   pointer-events: none;
 }
 

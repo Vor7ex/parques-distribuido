@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { AuthPanel } from './components/AuthPanel';
 import { LobbyPanel } from './components/LobbyPanel';
 import { MatchView } from './components/MatchView';
+import { StatsModal } from './components/StatsModal';
 import type { GameTransport } from './services/wsClient';
 import { GameProvider, useGameStore } from './state/gameStore';
 import styles from './App.module.css';
@@ -18,11 +20,20 @@ const TITLE_LETTERS = [
 interface NavbarProps {
   session: { username: string } | null;
   isConnected: boolean;
+  showStatsButton: boolean;
+  onOpenStats: () => void;
   onLogout: () => void;
   isCompact?: boolean;
 }
 
-function Navbar({ session, isConnected, onLogout, isCompact }: NavbarProps) {
+function Navbar({
+  session,
+  isConnected,
+  showStatsButton,
+  onOpenStats,
+  onLogout,
+  isCompact,
+}: NavbarProps) {
   return (
     <header
       className={`${styles.navbar} ${isCompact ? styles.navbarCompact : ''}`}
@@ -54,6 +65,16 @@ function Navbar({ session, isConnected, onLogout, isCompact }: NavbarProps) {
               />
               <span className={styles.sessionName}>{session.username}</span>
             </div>
+            {showStatsButton && (
+              <button
+                type="button"
+                disabled={!isConnected}
+                className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
+                onClick={onOpenStats}
+              >
+                Estadísticas
+              </button>
+            )}
             <button
               type="button"
               disabled={!isConnected}
@@ -71,11 +92,16 @@ function Navbar({ session, isConnected, onLogout, isCompact }: NavbarProps) {
 
 function AppContent() {
   const { state, sendEvent } = useGameStore();
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
   const isConnected = state.connectionStatus === 'connected';
   const showMatchView =
     state.session !== null &&
     state.match.matchId !== null &&
     state.match.turnOrder.includes(state.session.userId);
+
+  if ((!state.session || showMatchView) && isStatsOpen) {
+    setIsStatsOpen(false);
+  }
 
   const shellClassName = showMatchView
     ? `${styles.shell} ${styles.shellMatch}`
@@ -89,7 +115,12 @@ function AppContent() {
       <Navbar
         session={state.session}
         isConnected={isConnected}
-        onLogout={() => sendEvent('auth.logout', {})}
+        showStatsButton={Boolean(state.session && !showMatchView)}
+        onOpenStats={() => setIsStatsOpen(true)}
+        onLogout={() => {
+          setIsStatsOpen(false);
+          sendEvent('auth.logout', {});
+        }}
         isCompact={showMatchView}
       />
       <div className={styles.navbarShadow} aria-hidden="true" />
@@ -104,6 +135,12 @@ function AppContent() {
           )}
         </main>
       </div>
+      {state.session && !showMatchView && isStatsOpen && (
+        <StatsModal
+          isOpen={isStatsOpen}
+          onClose={() => setIsStatsOpen(false)}
+        />
+      )}
     </div>
   );
 }

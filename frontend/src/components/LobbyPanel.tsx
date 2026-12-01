@@ -432,7 +432,11 @@ export function LobbyPanel() {
 
       <ConnectionAlerts
         isConnected={isConnected}
-        serverErrorMessage={state.lastError?.message ?? null}
+        serverErrorMessage={
+          state.lastError?.related_event === 'stats.query'
+            ? null
+            : (state.lastError?.message ?? null)
+        }
       />
 
       {!selfParticipant ? (
