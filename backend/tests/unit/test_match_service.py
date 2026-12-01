@@ -1377,3 +1377,77 @@ def test_register_us2_before_us1_preserves_logout_hook_for_active_match() -> Non
         assert fin["payload"]["finish_reason"] == "DEFAULT_DISCONNECT"
     finally:
         match_service.shutdown()
+
+
+def test_last_human_disconnect_with_multiple_bots_unlocks_room_immediately() -> None:
+    """When the only human disconnects from a match with 2+ Bots, the room unlocks to WAITING cleanly."""
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        _ch2,
+        _ch3,
+    ) = _setup_stack([6, 5, 1, 2, 2, 1])
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Vortex_H")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "GREEN"},
+            },
+        )
+        room_service.add_bot(u1, color="RED")
+        room_service.add_bot(u1, color="BLUE")
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "start-bots",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync_req = next(m for m in reversed(ch1.sent) if m["event"] == "time.sync_request")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "sync-bots",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {
+                    "sync_id": sync_req["payload"]["sync_id"],
+                    "client_time_ms": sync_req["payload"]["server_t0_ms"],
+                },
+            },
+        )
+
+        # Last human abruptly disconnects -> 0 humans left -> room must unlock immediately
+        dispatcher.handle_disconnect("sock-1")
+
+        assert room_service.room.status is RoomStatus.WAITING
+        assert room_service.room.participants == []
+        assert room_service.room.match_id is None
+    finally:
+        match_service.shutdown()

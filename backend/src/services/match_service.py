@@ -749,22 +749,22 @@ class MatchService:
             request_id=None,
         )
 
-        if not remaining_active:
-            self._reset_active_timers_locked()
-            self._unlock_room_after_match_locked(room)
-            self._dispatcher.send_broadcast(
-                event="room.state_updated",
-                payload=self._room_service.state_payload(),
-                request_id=None,
-            )
-            return
-
         if len(remaining_active) == 1:
             self._reset_active_timers_locked()
             self._complete_match_locked(
                 room,
                 winner_participant_id=remaining_active[0].participant_id,
                 finish_reason="DEFAULT_DISCONNECT",
+                request_id=None,
+            )
+            return
+
+        if not remaining_active or not any(not p.is_bot for p in remaining_active):
+            self._reset_active_timers_locked()
+            self._unlock_room_after_match_locked(room)
+            self._dispatcher.send_broadcast(
+                event="room.state_updated",
+                payload=self._room_service.state_payload(),
                 request_id=None,
             )
             return
