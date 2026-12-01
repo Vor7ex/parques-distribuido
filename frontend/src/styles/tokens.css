@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light;
+
+  --bg-table: #f6efe2;
+  --bg-surface: #fffdf8;
+  --bg-subtle: #ebe1cf;
+  --border-subtle: #d6c9b4;
+  --surface-ledge: #cbbca4;
+  --ink: #1e1915;
+
+  --text-primary: #1e1915;
+  --text-secondary: #5c5246;
+
+  --accent-primary: #0055bf;
+  --accent-primary-hover: #004499;
+
+  --color-red: #e3000b;
+  --color-red-side: #990007;
+  --color-red-soft: #fef2f2;
+
+  --color-yellow: #ffd500;
+  --color-yellow-side: #c48a00;
+  --color-yellow-soft: #fefce8;
+
+  --color-blue: #0055bf;
+  --color-blue-side: #00357a;
+  --color-blue-soft: #eff6ff;
+
+  --color-green: #00852b;
+  --color-green-side: #00541b;
+  --color-green-soft: #f0fdf4;
+
+  --board-cell-ordinary: #fffdf9;
+  --board-cell-safe: #ede4d3;
+  --board-meta-bg: #fff5d6;
+  --board-stroke: #2c241d;
+
+  --status-success: #00852b;
+  --status-success-side: #00541b;
+  --status-success-soft: #ecfdf3;
+  --status-success-text: #ffffff;
+
+  --status-warning: #ffb703;
+  --status-warning-side: #b87400;
+  --status-warning-soft: #fff8e1;
+  --status-warning-text: #1e1915;
+
+  --status-danger: #e3000b;
+  --status-danger-side: #990007;
+  --status-danger-soft: #fef2f2;
+  --status-danger-text: #ffffff;
+
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-ambient: 0 8px 18px rgb(30 25 21 / 10%);
+  --sidebar-width: 340px;
+}

@@ -1,0 +1,177 @@
+.tactile-card {
+  background-color: var(--bg-surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 75%),
+    0 4px 0 var(--surface-ledge),
+    var(--shadow-ambient);
+}
+
+.tactile-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 1rem;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 35%),
+    0 3px 0 var(--btn-side, var(--surface-ledge)),
+    0 6px 10px rgb(30 25 21 / 12%);
+}
+
+.tactile-btn:focus-visible {
+  outline: none;
+}
+
+.tactile-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  bottom: -10px;
+  left: -7px;
+  border: 3px solid var(--accent-primary);
+  border-radius: calc(var(--radius-md) + 5px);
+  pointer-events: none;
+}
+
+.tactile-btn:active:focus-visible::after {
+  bottom: -8px;
+}
+
+.tactile-btn:hover {
+  transform: translateY(-1px);
+}
+
+.tactile-btn:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 20%),
+    0 1px 0 var(--btn-side, var(--surface-ledge));
+}
+
+.tactile-btn--primary {
+  color: #ffffff;
+  background-color: var(--accent-primary);
+  --btn-side: var(--color-blue-side);
+}
+
+.tactile-btn--primary:hover {
+  background-color: var(--accent-primary-hover);
+}
+
+.tactile-btn--secondary {
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+  --btn-side: var(--surface-ledge);
+}
+
+.tactile-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 36%),
+    0 3px 0 var(--badge-side, var(--surface-ledge)),
+    0 5px 10px rgb(30 25 21 / 12%);
+}
+
+.tactile-badge--success {
+  color: var(--status-success-text);
+  background-color: var(--status-success);
+  --badge-side: var(--status-success-side);
+}
+
+.tactile-badge--warning {
+  color: var(--status-warning-text);
+  background-color: var(--status-warning);
+  --badge-side: var(--status-warning-side);
+}
+
+.tactile-badge--danger {
+  color: var(--status-danger-text);
+  background-color: var(--status-danger);
+  --badge-side: var(--status-danger-side);
+}
+
+.tactile-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--ink);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 65%),
+    0 3px 0 var(--alert-side, var(--surface-ledge)),
+    0 6px 12px rgb(30 25 21 / 10%);
+}
+
+.tactile-alert--success {
+  background-color: var(--status-success-soft);
+  --alert-side: var(--status-success-side);
+}
+
+.tactile-alert--warning {
+  background-color: var(--status-warning-soft);
+  --alert-side: var(--status-warning-side);
+}
+
+.tactile-alert--danger {
+  background-color: var(--status-danger-soft);
+  --alert-side: var(--status-danger-side);
+}
+
+.tactile-dot {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  flex-shrink: 0;
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 45%),
+    0 2px 0 var(--dot-side, var(--ink));
+}
+
+.tactile-dot--success {
+  background-color: var(--status-success);
+  --dot-side: var(--status-success-side);
+}
+
+.tactile-dot--warning {
+  background-color: var(--status-warning);
+  --dot-side: var(--status-warning-side);
+}
+
+.tactile-dot--danger {
+  background-color: var(--status-danger);
+  --dot-side: var(--status-danger-side);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-btn {
+    transition: none;
+  }
+
+  .tactile-btn:hover,
+  .tactile-btn:active {
+    transform: none;
+  }
+}

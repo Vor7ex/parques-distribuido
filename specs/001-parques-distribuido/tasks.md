@@ -38,8 +38,8 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T003 [P] Frontend: Inicializar proyecto React 19 + TypeScript + Vite + Vitest en `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts` y `frontend/index.html`
-- [ ] T004 [P] Frontend: Crear punto de entrada raíz y hoja de estilos base en `frontend/src/main.tsx`, `frontend/src/App.tsx` y `frontend/src/styles/app.css`
+- [X] T003 [P] Frontend: Inicializar proyecto React 19 + TypeScript + Vite + Vitest en `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts` y `frontend/index.html`
+- [X] T004 [P] Frontend: Crear punto de entrada raíz y hoja de estilos base en `frontend/src/main.tsx`, `frontend/src/App.tsx` y `frontend/src/styles/app.css`
 
 ### Documentación Transversal
 
@@ -66,11 +66,11 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T014 [P] Frontend: Crear tipos estrictos TypeScript para los 16 eventos entrantes y 16 eventos salientes (`unicast` / `broadcast`) de `contracts/events.schema.json` en `frontend/src/contracts/events.ts`
-- [ ] T015 [P] Frontend: Implementar cliente WebSocket nativo con emisión de payload mínimo y selección automática por `VITE_WS_URL` en `frontend/src/services/wsClient.ts`
-- [ ] T016 [P] Frontend: Implementar simulador local de servidor orientado a eventos (`unicast` / `broadcast`) activado cuando `VITE_USE_MOCK=true` o sin `VITE_WS_URL` en `frontend/src/services/mockServer.ts`
-- [ ] T017 Frontend: Implementar contexto y reductor central de estado (`session`, `room`, `board`, `errors`, `notices`, `clockOffsetMs`) en `frontend/src/state/gameStore.tsx`
-- [ ] T018 [P] Frontend: Escribir pruebas unitarias de conformidad de eventos y estado base del store en `frontend/tests/contractEvents.test.ts` y `frontend/tests/gameStore.test.ts`
+- [X] T014 [P] Frontend: Crear tipos estrictos TypeScript para los 16 eventos entrantes y 16 eventos salientes (`unicast` / `broadcast`) de `contracts/events.schema.json` en `frontend/src/contracts/events.ts`
+- [X] T015 [P] Frontend: Implementar cliente WebSocket nativo con emisión de payload mínimo y selección automática por `VITE_WS_URL` en `frontend/src/services/wsClient.ts`
+- [X] T016 [P] Frontend: Implementar simulador local de servidor orientado a eventos (`unicast` / `broadcast`) activado cuando `VITE_USE_MOCK=true` o sin `VITE_WS_URL` en `frontend/src/services/mockServer.ts`
+- [X] T017 Frontend: Implementar contexto y reductor central de estado (`session`, `room`, `board`, `errors`, `notices`, `clockOffsetMs`) en `frontend/src/state/gameStore.tsx`
+- [X] T018 [P] Frontend: Escribir pruebas unitarias de conformidad de eventos y estado base del store en `frontend/tests/contractEvents.test.ts` y `frontend/tests/gameStore.test.ts`
 
 **Checkpoint**: Transporte WebSocket/TCP, repositorios, tipos compartidos, `wsClient` y `mockServer` operativos. Backend y Frontend pueden avanzar en paralelo sobre cada historia.
 
@@ -91,9 +91,9 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T023 [P] [US1] Frontend: Construir componente de registro e inicio de sesión con manejo de errores `unicast` en `frontend/src/components/AuthPanel.tsx`
-- [ ] T024 [P] [US1] Frontend: Construir sala de espera única con listado en tiempo real de participantes, insignia de anfitrión, selector de color único y botón "Iniciar partida" en `frontend/src/components/LobbyPanel.tsx`
-- [ ] T025 [US1] Frontend: Conectar `AuthPanel` y `LobbyPanel` en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
+- [X] T023 [P] [US1] Frontend: Construir componente de registro e inicio de sesión con manejo de errores `unicast` en `frontend/src/components/AuthPanel.tsx`
+- [X] T024 [P] [US1] Frontend: Construir sala de espera única con listado en tiempo real de participantes, insignia de anfitrión, selector de color único y botón "Iniciar partida" en `frontend/src/components/LobbyPanel.tsx`
+- [X] T025 [US1] Frontend: Conectar `AuthPanel` y `LobbyPanel` en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
 
 **Checkpoint**: User Story 1 (MVP de acceso y sala) funcional y verificable de forma independiente.
 
@@ -118,10 +118,10 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T034 [P] [US2] Frontend: Definir coordenadas SVG de los 101 `node_id` (`68` externas, `28` pasillos, `4` cárceles y `META` central) en `frontend/src/contracts/boardLayout.ts` y pruebas unitarias en `frontend/tests/boardLayout.test.ts`
-- [ ] T035 [US2] Frontend: Implementar tablero SVG interactivo de 4 colores con selección por clic y arrastre (*drag & drop*) de fichas hacia `to_node_id` en `frontend/src/components/BoardSvg.tsx`
-- [ ] T036 [P] [US2] Frontend: Implementar controles de tirada inicial, lanzamiento de dados, contador sincronizado de 60s, elección de salida de cárcel y selección de ficha para coronar por 3 pares en `frontend/src/components/DiceControls.tsx`
-- [ ] T037 [US2] Frontend: Integrar sincronización Berkeley (`time.sync_request` → `time.sync_client_time`), actualización `broadcast` de tablero/turnos y pantalla de victoria en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
+- [X] T034 [P] [US2] Frontend: Definir coordenadas SVG de los 101 `node_id` (`68` externas, `28` pasillos, `4` cárceles y `META` central) en `frontend/src/contracts/boardLayout.ts` y pruebas unitarias en `frontend/tests/boardLayout.test.ts`
+- [X] T035 [US2] Frontend: Implementar tablero SVG interactivo de 4 colores con selección por clic y arrastre (*drag & drop*) de fichas hacia `to_node_id` en `frontend/src/components/BoardSvg.tsx`
+- [X] T036 [P] [US2] Frontend: Implementar controles de tirada inicial, lanzamiento de dados, contador sincronizado de 60s, elección de salida de cárcel y selección de ficha para coronar por 3 pares en `frontend/src/components/DiceControls.tsx`
+- [X] T037 [US2] Frontend: Integrar sincronización Berkeley (`time.sync_request` → `time.sync_client_time`), actualización `broadcast` de tablero/turnos y pantalla de victoria en `frontend/src/state/gameStore.tsx` y `frontend/src/App.tsx`
 
 **Checkpoint**: Juego completo de Parqués distribuido de 2 a 4 jugadores humanos funcional de principio a fin.
 
@@ -140,7 +140,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T040 [US3] Frontend: Procesar evento `match.player_disconnected` (`broadcast`) y estado de cierre `DEFAULT_DISCONNECT` en `frontend/src/state/gameStore.tsx` y `frontend/src/components/TurnNoticesPanel.tsx`
+- [X] T040 [US3] Frontend: Procesar evento `match.player_disconnected` (`broadcast`) y estado de cierre `DEFAULT_DISCONNECT` en `frontend/src/state/gameStore.tsx` y `frontend/src/components/TurnNoticesPanel.tsx`
 
 **Checkpoint**: Tolerancia a fallos y recuperación sin deadlock verificada independientemente.
 
@@ -160,9 +160,9 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T044 [P] [US4] Frontend: Construir panel privado de jugada recomendada y justificación textual (`match.move_recommendation`) en `frontend/src/components/RecommendationPanel.tsx`
-- [ ] T045 [P] [US4] Frontend: Construir panel de avisos visibles de turnos, capturas y acciones autónomas de Bots en `frontend/src/components/TurnNoticesPanel.tsx`
-- [ ] T046 [US4] Frontend: Agregar controles de anfitrión para añadir/quitar Bots en `frontend/src/components/LobbyPanel.tsx` e integrar `RecommendationPanel` y `TurnNoticesPanel` en `frontend/src/App.tsx`
+- [X] T044 [P] [US4] Frontend: Construir panel privado de jugada recomendada y justificación textual (`match.move_recommendation`) en `frontend/src/components/RecommendationPanel.tsx`
+- [X] T045 [P] [US4] Frontend: Construir panel de avisos visibles de turnos, capturas y acciones autónomas de Bots en `frontend/src/components/TurnNoticesPanel.tsx`
+- [X] T046 [US4] Frontend: Agregar controles de anfitrión para añadir/quitar Bots en `frontend/src/components/LobbyPanel.tsx` e integrar `RecommendationPanel` y `TurnNoticesPanel` en `frontend/src/App.tsx`
 
 **Checkpoint**: Recomendador justificado y Bots autónomos integrados sin romper partidas humanas previas.
 

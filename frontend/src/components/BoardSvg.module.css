@@ -1,0 +1,324 @@
+.wrapper {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.boardArea {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.sideColumnLeft {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: clamp(100px, 11vw, 135px);
+  min-width: 95px;
+  max-width: 135px;
+  flex-shrink: 0;
+  padding: 0.5rem 0;
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+
+.sideColumnRight {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: clamp(100px, 11vw, 135px);
+  min-width: 95px;
+  max-width: 135px;
+  flex-shrink: 0;
+  padding: 0.5rem 0;
+  align-items: flex-start;
+  box-sizing: border-box;
+}
+
+.badgeSpacer {
+  width: 100%;
+  max-width: 135px;
+  height: 52px;
+  visibility: hidden;
+}
+
+.playerBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  max-width: 100%;
+  height: 52px;
+  min-height: 52px;
+  max-height: 52px;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--ink);
+  background-color: var(--bg-surface);
+  box-shadow: 0 3px 0 var(--surface-ledge);
+  box-sizing: border-box;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.playerBadgeRight {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.playerBadgeActive {
+  border-width: 2.5px;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 var(--surface-ledge), 0 0 0 2px var(--focus-ring);
+  background-color: var(--bg-surface);
+}
+
+.playerBadgeOffline {
+  opacity: 0.55;
+}
+
+.badgeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.playerBadgeRight .badgeBody {
+  align-items: flex-end;
+}
+
+.badgeName {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.playerBadgeActive .badgeName {
+  color: var(--ink);
+  font-weight: 900;
+}
+
+.badgeNameOffline {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.badgeTags {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+  height: 18px;
+}
+
+.playerBadgeRight .badgeTags {
+  justify-content: flex-end;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0.08rem 0.38rem;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid #1e1915;
+  color: #1e1915;
+  line-height: 1.15;
+}
+
+.tagSelf {
+  background-color: var(--status-success-soft);
+}
+
+.tagActive {
+  background-color: var(--status-warning-soft);
+}
+
+.tagBot {
+  background-color: var(--bg-subtle);
+}
+
+.tagOffline {
+  background-color: var(--status-danger-soft);
+}
+
+.tagColor {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .boardArea {
+    flex-direction: column;
+    align-items: center;
+  }
+  .sideColumnLeft,
+  .sideColumnRight {
+    flex-direction: row;
+    width: 100%;
+    max-width: min(100%, 560px);
+    justify-content: space-between;
+    padding: 0.25rem 0;
+  }
+}
+
+.hudBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.75rem 0.95rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: var(--status-warning-soft);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 70%),
+    0 3px 0 var(--surface-ledge);
+}
+
+.hudText {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hudActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.hudButton {
+  padding: 0.42rem 0.8rem;
+  font-size: 0.84rem;
+}
+
+.boardFrame {
+  position: relative;
+  flex: 0 1 auto;
+  width: min(calc(100% - clamp(210px, 24vw, 290px)), calc(100dvh - 90px), 720px);
+  max-width: calc(100% - clamp(210px, 24vw, 290px));
+  aspect-ratio: 1 / 1;
+  padding: 0.55rem;
+  border: 2.5px solid var(--ink);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 80%),
+    0 5px 0 var(--surface-ledge);
+}
+
+.boardSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+.tokenInteractive {
+  cursor: grab;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.tokenInteractive:hover {
+  filter: brightness(1.06);
+}
+
+.tokenInteractive:focus-visible {
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 4px;
+}
+
+.tokenDragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+.targetInteractive {
+  cursor: pointer;
+}
+
+.targetInteractive:focus-visible {
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+@keyframes pulseRing {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.targetPulse {
+  animation: pulseRing 1.3s ease-in-out infinite;
+}
+
+@keyframes rollBoardDie {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 100% 0%;
+  }
+}
+
+.boardDiceOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.boardDie {
+  position: absolute;
+  width: 7.5%;
+  height: 7.5%;
+  aspect-ratio: 1 / 1;
+  background-repeat: no-repeat;
+  background-size: 600% 600%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 5px 4px rgb(30 25 21 / 38%));
+}
+
+.boardDieLeft {
+  transform: translate(-50%, -50%) rotate(-6deg);
+}
+
+.boardDieRight {
+  transform: translate(-50%, -50%) rotate(7deg);
+}
+
+.boardDieRolling {
+  background-size: 600% 200%;
+  animation: rollBoardDie 0.36s steps(5) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tokenInteractive {
+    transition: none;
+  }
+
+  .targetPulse,
+  .boardDieRolling {
+    animation: none;
+  }
+}

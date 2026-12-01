@@ -245,23 +245,37 @@ calcula la probabilidad de victoria solicitada.
   al siguiente participante sin ejecutar jugadas automáticas (ERS: RF-04).
 - **FR-005**: El sistema DEBE iniciar todas las fichas (4 por jugador) en la cárcel respectiva y
   aplicar las siguientes reglas de salida por pares (presadas):
-  - Cuando un participante tenga sus 4 fichas en la cárcel, dispone de hasta 3 intentos en su turno;
-    al obtener pares, salen automáticamente las 4 fichas a su casilla de Salida y repite turno
-    lanzando de nuevo.
-  - Cuando tenga 3 fichas en la cárcel (y 1 fuera), en su único lanzamiento regular si obtiene pares
-    la única acción de salida aplicable es sacar las 3 fichas a su casilla de Salida y repetir turno.
-  - Cuando tenga 1 o 2 fichas en la cárcel (y las restantes fuera), en su único lanzamiento regular
-    si obtiene pares puede elegir: (a) sacar todas las fichas disponibles en la cárcel (1 o 2) a su
-    casilla de Salida y repetir turno, o (b) sacar 1 ficha de la cárcel a Salida y mover otra ficha
-    en juego el valor de un solo dado (conservando el turno por haber obtenido pares) (ERS: RF-05).
-- **FR-006**: El sistema DEBE generar todos los lanzamientos de 2 dados de forma centralizada fuera
-  del control del jugador, permitir mover 1 ficha con la suma secuencial o dividir los dos dados
-  entre 2 fichas distintas, permitir mover un único dado cuando no exista ninguna jugada legal que
-  aproveche ambos dados simultáneamente y validar que cada casilla destino corresponda al conteo
-  exacto de casillas (ERS: RF-06, RNF-01).
-- **FR-007**: El sistema DEBE retener el turno del jugador únicamente cuando obtenga pares y otorgar
-  el derecho de retirar/coronar directamente del juego una ficha elegida por el jugador al lograr 3
-  pares consecutivos en el mismo turno (ERS: RF-07).
+  - Cuando un participante tenga todas sus fichas activas restantes en la cárcel (sin fichas en recorrido
+    en el tablero, por ejemplo las 4 en cárcel o 3 en meta/cielo y 1 en cárcel), dispone de hasta 3 intentos
+    en su turno; al obtener pares, salen las fichas disponibles a su casilla de Salida y repite turno lanzando
+    de nuevo. El primer par obtenido para salir de la cárcel la primera vez al iniciar la partida NO CUENTA para
+    la racha de 3 pares seguidos para salir al cielo (`consecutive_pairs` permanece en 0). La racha hacia la
+    coronación se contabiliza a partir de los pares obtenidos en los lanzamientos siguientes con fichas en juego.
+  - Cuando tenga 2 o más fichas en la cárcel (y fichas en juego), al obtener pares la salida de fichas a Salida
+    consume ambos dados (`EXIT_ALL`), concluyendo las jugadas de fichas del turno y repitiendo turno por pares.
+  - Cuando tenga 1 ficha en la cárcel y al menos 1 ficha en juego en el tablero, al obtener pares el jugador
+    saca la ficha de la cárcel a Salida y conserva el valor del otro dado para mover cualquier otra ficha en
+    juego (`EXIT_ONE_AND_MOVE`), conservando el turno para volver a lanzar dados por haber obtenido pares (ERS: RF-05).
+- **FR-006**: El sistema DEBE generar todos los lanzamientos de dados de forma centralizada fuera
+  del control del jugador, forzando a mover ambos dados (`MOVE_SUM` o `MOVE_SPLIT`) siempre que sea
+  legalmente posible sin permitir descartar dados arbitrariamente (ERS: RF-06, RNF-01).
+  Aplica las siguientes reglas obligatorias de dados y movimiento:
+  - **Uso obligatorio de ambos dados**: Si el jugador tiene una sola ficha en juego y la suma de ambos
+    dados no excede la meta, o si tiene varias fichas y puede dividir los dados entre ellas, está obligado
+    a utilizar ambos dados.
+  - **Excepción de exceso al entrar a meta**: Si una ficha está cerca de coronar y la suma de los dos dados
+    se pasa de META, se autoriza mover el valor de un solo dado si este permite entrar exactamente a META
+    (o acercarse sin pasarse), perdiéndose el segundo dado. Si ambos dados por separado se pasan de META y
+    no hay otra ficha para mover, se pierde el turno (`NO_LEGAL_MOVES`).
+  - **Tirada de un solo dado en la recta final**: Cuando al jugador le quede una sola ficha en juego (las
+    otras 3 ya coronadas en `META`) y esta se encuentre en la recta final (a 6 o menos casillas de coronar),
+    el sistema DEBE lanzar UN SOLO DADO (`dice: [d]`), garantizando equilibrio probabilístico ($1/6$) y
+    evitando la imposibilidad matemática de coronar a 1 casilla de meta con dos dados.
+- **FR-007**: El sistema DEBE retener el turno del jugador cuando obtenga pares y otorgar el derecho de
+  retirar/coronar directamente del juego una ficha elegida por el jugador al lograr 3 pares consecutivos en el
+  mismo turno (`WAIT_CROWN_CHOICE`); tras coronar una ficha a la meta, no se pasa al siguiente turno: el jugador
+  conserva el turno por haber obtenido pares, el contador de pares para salir al cielo se reinicia a 0 y continúa
+  jugando, pudiendo coronar fichas adicionales al acumular 6, 9 o 12 pares seguidos (ERS: RF-07).
 - **FR-008**: El sistema DEBE modelar el tablero de 4 colores con 68 casillas en el anillo
   externo común (4 cuadrantes de 17 casillas: Salida, 6 ordinarias, Seguro lateral, 4 ordinarias,
   Seguro de punta conectado al pasillo de meta propio y 4 ordinarias, totalizando 4 Salidas, 8
@@ -272,8 +286,11 @@ calcula la probabilidad de victoria solicitada.
   bloqueos de paso para terceros, evaluar capturas únicamente en la casilla de destino final de
   cada ficha movida (sin captura en pasos intermedios cuando se suman dos dados en una misma
   ficha), enviar a su cárcel a todas las fichas rivales ubicadas en una casilla ordinaria de destino
-  e impedir capturas sobre fichas ubicadas en Seguro, Salida o su propio pasillo de meta (ERS:
-  RF-08, IE-01).
+  e impedir capturas sobre fichas ubicadas en Seguro, Salida o su propio pasillo de meta ante avances
+  ordinarios por el tablero. Como excepción fundamental del Parqués colombiano, cuando el dueño de una casilla
+  de Salida sale directamente de la cárcel por pares (`JAIL_EXIT_ALL` o `JAIL_EXIT_ONE_AND_MOVE`), captura
+  automáticamente y envía a la cárcel a todas las fichas rivales que estén ocupando su casilla de Salida en ese instante
+  (si hay varias fichas rivales en su salida, las captura a todas) (ERS: RF-08, IE-01).
 - **FR-009**: Ante la desconexión definitiva de un participante en partida activa, el sistema DEBE
   retirar sus fichas del tablero, liberar el bloqueo si poseía el turno activo, continuar el juego
   entre los participantes restantes y declarar ganador por defecto si solo queda 1 participante

@@ -1,0 +1,35 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg-table);
+  background-image:
+    radial-gradient(circle at 50% 0%, rgb(255 252 244 / 0.85) 0%, transparent 55%),
+    radial-gradient(circle at 12% 18%, rgb(227 0 11 / 0.06) 0%, transparent 32%),
+    radial-gradient(circle at 88% 18%, rgb(0 133 43 / 0.06) 0%, transparent 32%),
+    radial-gradient(circle at 12% 85%, rgb(255 213 0 / 0.08) 0%, transparent 35%),
+    radial-gradient(circle at 88% 85%, rgb(0 85 191 / 0.06) 0%, transparent 35%),
+    radial-gradient(rgb(110 88 58 / 0.09) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    24px 24px;
+  color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 2px;
+}

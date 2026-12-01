@@ -1,0 +1,189 @@
+.controlsRoot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.primaryRollBtn {
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.95rem 1.2rem;
+  font-size: 1.1rem;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+}
+
+.primaryRollBtn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.panel {
+  padding: 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.timerPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+
+.timerUrgent {
+  background-color: var(--status-danger-soft);
+  color: var(--color-red-side);
+}
+
+.diceStage {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.75rem;
+}
+
+@keyframes rollDiceSprite {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 100% 0%;
+  }
+}
+
+.spriteDie {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  background-repeat: no-repeat;
+  background-size: 600% 600%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgb(30 25 21 / 25%));
+}
+
+.spriteDieRolling {
+  background-size: 600% 200%;
+  animation: rollDiceSprite 0.42s steps(5) infinite;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.actionBtn {
+  width: 100%;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.94rem;
+}
+
+.actionBtn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.rollRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.6rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.crownBtn {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.86rem;
+  text-align: left;
+}
+
+.recommendation {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-md);
+  background-color: var(--status-warning-soft);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.initialBanner {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-md);
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.initialBannerTie {
+  background-color: var(--status-warning-soft);
+}
+
+.initialBannerWinner {
+  background-color: var(--status-success-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spriteDieRolling {
+    animation: none;
+  }
+}

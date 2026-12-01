@@ -489,7 +489,7 @@
                   "recommendation_id": { "type": "string", "minLength": 1 },
                   "dice": {
                     "type": "array",
-                    "minItems": 2,
+                    "minItems": 1,
                     "maxItems": 2,
                     "items": { "type": "integer", "minimum": 1, "maximum": 6 }
                   },
@@ -737,7 +737,7 @@
                   "is_bot": { "type": "boolean" },
                   "dice": {
                     "type": "array",
-                    "minItems": 2,
+                    "minItems": 1,
                     "maxItems": 2,
                     "items": { "type": "integer", "minimum": 1, "maximum": 6 }
                   },
