@@ -180,7 +180,8 @@ def test_four_tokens_in_jail_three_attempts_and_auto_exit_on_pairs() -> None:
 
     p2_pair = engine.roll_dice(room, "p2")
     assert p2_pair.is_pair is True
-    assert p2_pair.consecutive_pairs == 1
+    assert p2_pair.consecutive_pairs == 0
+    assert p2_pair.turn_reason == "PAIRS_RETAIN"
     assert room.turn_order[room.active_turn_index] == "p2"
     assert room.turn_phase is TurnPhase.WAIT_ROLL
 
@@ -223,8 +224,8 @@ def test_three_tokens_in_jail_pair_permits_only_exit_all() -> None:
 
 
 def test_one_or_two_tokens_in_jail_supports_exit_all_and_exit_one_and_move() -> None:
-    """With 1-2 tokens in jail, pairs allow EXIT_ALL or EXIT_ONE_AND_MOVE (if board move is legal)."""
-    # Case A: EXIT_ONE_AND_MOVE captures rival on destination ordinary cell
+    """With 1 token in jail + onboard, pairs use EXIT_ONE_AND_MOVE (or EXIT_ALL if blocked); 2+ in jail only EXIT_ALL."""
+    # Case A: 1 token in jail + onboard tokens -> EXIT_ONE_AND_MOVE captures rival on destination
     rng_a = _ScriptedRng([2, 2])
     engine_a = RulesEngine(rng=rng_a)
     room_a = _make_room(
@@ -236,6 +237,8 @@ def test_one_or_two_tokens_in_jail_supports_exit_all_and_exit_one_and_move() -> 
     p1.tokens[0].steps_from_salida = 2
     p1.tokens[1].node_id = "TRACK_05"
     p1.tokens[1].steps_from_salida = 5
+    p1.tokens[2].node_id = "TRACK_08"
+    p1.tokens[2].steps_from_salida = 8
     p2.tokens[0].node_id = "TRACK_04"
     p2.tokens[0].steps_from_salida = 55
 
@@ -249,15 +252,14 @@ def test_one_or_two_tokens_in_jail_supports_exit_all_and_exit_one_and_move() -> 
     assert outcome_a.action_kind == "JAIL_EXIT_ONE_AND_MOVE"
     assert p1.tokens[0].node_id == "TRACK_04"
     assert p1.tokens[0].steps_from_salida == 4
-    assert p1.tokens[2].node_id == "TRACK_00"
-    assert p1.tokens[3].node_id == "JAIL_RED"
+    assert p1.tokens[3].node_id == "TRACK_00"
     assert p2.tokens[0].node_id == "JAIL_YELLOW"
     assert p2.tokens[0].steps_from_salida == -1
     assert len(outcome_a.captures) == 1
     assert room_a.turn_order[room_a.active_turn_index] == "p1"
     assert room_a.turn_phase is TurnPhase.WAIT_ROLL
 
-    # Case B: on-board token cannot move d1 steps -> EXIT_ONE_AND_MOVE rejected, EXIT_ALL works
+    # Case B: 1 token in jail, on-board token cannot move d1 steps -> EXIT_ONE_AND_MOVE rejected, EXIT_ALL works
     rng_b = _ScriptedRng([5, 5])
     engine_b = RulesEngine(rng=rng_b)
     room_b = _make_room(
@@ -269,6 +271,9 @@ def test_one_or_two_tokens_in_jail_supports_exit_all_and_exit_one_and_move() -> 
     p1_b.tokens[1].node_id = "META"
     p1_b.tokens[1].steps_from_salida = 71
     p1_b.tokens[1].is_finished = True
+    p1_b.tokens[2].node_id = "META"
+    p1_b.tokens[2].steps_from_salida = 71
+    p1_b.tokens[2].is_finished = True
 
     engine_b.roll_dice(room_b, "p1")
     with pytest.raises(DomainError) as err_overshoot:
@@ -282,8 +287,32 @@ def test_one_or_two_tokens_in_jail_supports_exit_all_and_exit_one_and_move() -> 
 
     out_all = engine_b.apply_jail_choice(room_b, "p1", choice="EXIT_ALL")
     assert out_all.action_kind == "JAIL_EXIT_ALL"
-    assert p1_b.tokens[2].node_id == "TRACK_00"
     assert p1_b.tokens[3].node_id == "TRACK_00"
+
+    # Case C: 2 tokens in jail + 2 onboard -> only EXIT_ALL allowed
+    rng_c = _ScriptedRng([2, 2])
+    engine_c = RulesEngine(rng=rng_c)
+    room_c = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1_c = _get_participant(room_c, "p1")
+    p1_c.tokens[0].node_id = "TRACK_02"
+    p1_c.tokens[0].steps_from_salida = 2
+    p1_c.tokens[1].node_id = "TRACK_05"
+    p1_c.tokens[1].steps_from_salida = 5
+    engine_c.roll_dice(room_c, "p1")
+    with pytest.raises(DomainError) as err_two:
+        engine_c.apply_jail_choice(
+            room_c,
+            "p1",
+            choice="EXIT_ONE_AND_MOVE",
+            move={"token_id": 0, "to_node_id": "TRACK_04"},
+        )
+    assert err_two.value.code is ErrorCode.ILLEGAL_MOVE
+    out_two = engine_c.apply_jail_choice(room_c, "p1", choice="EXIT_ALL")
+    assert out_two.action_kind == "JAIL_EXIT_ALL"
+    assert p1_c.tokens[2].node_id == "TRACK_00"
+    assert p1_c.tokens[3].node_id == "TRACK_00"
 
 
 def test_regular_move_sum_split_and_single_die_fallback() -> None:
@@ -463,8 +492,8 @@ def test_immune_zones_and_same_color_tokens_never_capture() -> None:
     assert p2.tokens[1].node_id == "TRACK_17"
 
 
-def test_three_consecutive_pairs_triggers_crowning_and_passes_turn() -> None:
-    """3 consecutive pairs open WAIT_CROWN_CHOICE; crowning moves token to META and ends retention."""
+def test_three_consecutive_pairs_triggers_crowning_and_retains_turn() -> None:
+    """3 consecutive pairs open WAIT_CROWN_CHOICE; crowning moves token to META, resets streak, and retains turn."""
     rng = _ScriptedRng([1, 1, 2, 2, 3, 3])
     engine = RulesEngine(rng=rng)
     room = _make_room(
@@ -503,11 +532,13 @@ def test_three_consecutive_pairs_triggers_crowning_and_passes_turn() -> None:
 
     crowned = engine.apply_crown_token(room, "p1", token_id=1)
     assert crowned.action_kind == "CROWN"
+    assert crowned.turn_retained is True
+    assert crowned.turn_reason == "PAIRS_RETAIN"
     assert p1.tokens[1].node_id == "META"
     assert p1.tokens[1].steps_from_salida == 71
     assert p1.tokens[1].is_finished is True
     assert room.consecutive_pairs == 0
-    assert room.turn_order[room.active_turn_index] == "p2"
+    assert room.turn_order[room.active_turn_index] == "p1"
     assert room.turn_phase is TurnPhase.WAIT_ROLL
 
 
@@ -525,6 +556,107 @@ def test_out_of_turn_and_wrong_phase_actions_raise_domain_errors() -> None:
     with pytest.raises(DomainError) as wrong_phase:
         engine.apply_move_token(room, "p1", [{"token_id": 0, "to_node_id": "TRACK_05"}])
     assert wrong_phase.value.code is ErrorCode.INVALID_PHASE
+
+
+def test_jail_exit_captures_rivals_on_own_salida() -> None:
+    """Exiting jail with pairs captures all rival tokens sitting on the actor's SALIDA."""
+    engine = RulesEngine(rng=_ScriptedRng([4, 4, 2, 2]))
+    room = _make_room(
+        [
+            ("p1", "Ana", PlayerColor.RED),
+            ("p2", "Luis", PlayerColor.YELLOW),
+            ("p3", "Mia", PlayerColor.BLUE),
+        ]
+    )
+    p1 = _get_participant(room, "p1")
+    p2 = _get_participant(room, "p2")
+    p3 = _get_participant(room, "p3")
+
+    # Rival tokens occupying RED's SALIDA (TRACK_00)
+    p2.tokens[0].node_id = "TRACK_00"
+    p2.tokens[0].steps_from_salida = 51
+    p3.tokens[0].node_id = "TRACK_00"
+    p3.tokens[0].steps_from_salida = 34
+
+    # 4 in jail auto-exit captures both rivals simultaneously
+    roll_auto = engine.roll_dice(room, "p1")
+    assert len(roll_auto.auto_exit_captures) == 2
+    assert p2.tokens[0].node_id == "JAIL_YELLOW"
+    assert p3.tokens[0].node_id == "JAIL_BLUE"
+
+    # Also test EXIT_ONE_AND_MOVE captures rival on SALIDA
+    p1.tokens[3].node_id = "JAIL_RED"
+    p1.tokens[3].steps_from_salida = -1
+    p2.tokens[1].node_id = "TRACK_00"
+    p2.tokens[1].steps_from_salida = 51
+    engine.roll_dice(room, "p1")
+    out_choice = engine.apply_jail_choice(
+        room,
+        "p1",
+        choice="EXIT_ONE_AND_MOVE",
+        move={"token_id": 0, "to_node_id": "TRACK_02"},
+    )
+    assert len(out_choice.captures) == 1
+    assert p2.tokens[1].node_id == "JAIL_YELLOW"
+
+
+def test_three_jail_attempts_when_all_active_tokens_in_jail_and_others_in_meta() -> None:
+    """Player with 3 tokens in META and 1 in jail gets 3 jail roll attempts."""
+    engine = RulesEngine(rng=_ScriptedRng([1, 2, 3, 4, 5, 6]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1 = _get_participant(room, "p1")
+    for tid in range(3):
+        p1.tokens[tid].node_id = "META"
+        p1.tokens[tid].steps_from_salida = 71
+        p1.tokens[tid].is_finished = True
+    room.jail_attempts_left = 3
+
+    out1 = engine.roll_dice(room, "p1")
+    assert out1.jail_attempts_left == 2
+    assert room.turn_order[room.active_turn_index] == "p1"
+
+    out2 = engine.roll_dice(room, "p1")
+    assert out2.jail_attempts_left == 1
+    assert room.turn_order[room.active_turn_index] == "p1"
+
+    out3 = engine.roll_dice(room, "p1")
+    assert out3.jail_attempts_left == 0
+    assert out3.has_legal_moves is False
+    assert room.turn_order[room.active_turn_index] == "p2"
+
+
+def test_single_die_endgame_roll_within_six_steps_of_meta() -> None:
+    """With 3 tokens in META and 1 token <= 6 steps away, roll_dice uses 1 die and handles overshoot/exact META."""
+    engine = RulesEngine(rng=_ScriptedRng([5, 3]))
+    room = _make_room(
+        [("p1", "Ana", PlayerColor.RED), ("p2", "Luis", PlayerColor.YELLOW)]
+    )
+    p1 = _get_participant(room, "p1")
+    for tid in range(3):
+        p1.tokens[tid].node_id = "META"
+        p1.tokens[tid].steps_from_salida = 71
+        p1.tokens[tid].is_finished = True
+    p1.tokens[3].node_id = "HOME_RED_4"
+    p1.tokens[3].steps_from_salida = 68  # 3 steps to META
+
+    # Roll 5 -> overshoots META -> no legal moves, turn passes to p2
+    overshoot = engine.roll_dice(room, "p1")
+    assert overshoot.dice == (5,)
+    assert overshoot.is_pair is False
+    assert overshoot.has_legal_moves is False
+    assert room.turn_order[room.active_turn_index] == "p2"
+
+    # Give turn back to p1 and roll exact 3 -> enters META and wins!
+    room.active_turn_index = 0
+    room.turn_phase = TurnPhase.WAIT_ROLL
+    exact = engine.roll_dice(room, "p1")
+    assert exact.dice == (3,)
+    assert exact.has_legal_moves is True
+    win = engine.apply_move_token(room, "p1", [{"token_id": 3, "to_node_id": "META"}])
+    assert win.action_kind == "MOVE_SINGLE"
+    assert win.winner_participant_id == "p1"
 
 
 def test_rules_engine_defaults_to_secrets_system_random() -> None:

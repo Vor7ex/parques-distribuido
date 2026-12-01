@@ -46,17 +46,18 @@ class InitialRollOutcome:
 
 @dataclass(frozen=True, slots=True)
 class DiceRollOutcome:
-    """Result of rolling 2 dice during an active IN_PROGRESS turn."""
+    """Result of rolling 1 or 2 dice during an active IN_PROGRESS turn."""
 
     participant_id: str
     is_bot: bool
-    dice: tuple[int, int]
+    dice: tuple[int, ...]
     is_pair: bool
     consecutive_pairs: int
     jail_attempts_left: int
     has_legal_moves: bool
     turn_phase: TurnPhase
     auto_exited_tokens: list[dict[str, Any]] = field(default_factory=list)
+    auto_exit_captures: list[dict[str, Any]] = field(default_factory=list)
     next_participant_id: str | None = None
     turn_reason: str | None = None
 
@@ -113,6 +114,7 @@ class RulesEngine:
                     "All participants must have a color before match initialization.",
                 )
             participant.tokens = self.graph.create_initial_tokens(participant.color)
+            participant.has_exited_jail_first_time = False
         room.turn_order = self.compute_turn_order(room.participants)
         room.initial_rolls = {}
         room.pending_dice = None
@@ -168,6 +170,11 @@ class RulesEngine:
             if not tok.is_finished and not tok.node_id.startswith("JAIL_")
         ]
 
+    def _has_only_jailed_active_tokens(self, participant: Participant) -> bool:
+        return self._count_in_jail(participant) > 0 and not self._onboard_tokens(
+            participant
+        )
+
     def _advance_turn(self, room: GameRoom) -> str:
         total = len(room.turn_order)
         for offset in range(1, total + 1):
@@ -180,7 +187,7 @@ class RulesEngine:
                 room.turn_phase = TurnPhase.WAIT_ROLL
                 room.active_turn_index = candidate_idx
                 room.jail_attempts_left = (
-                    3 if self._count_in_jail(candidate) == 4 else 1
+                    3 if self._has_only_jailed_active_tokens(candidate) else 1
                 )
                 return candidate_id
         raise DomainError(
@@ -209,8 +216,14 @@ class RulesEngine:
         room: GameRoom,
         actor: Participant,
         target_node_id: str,
+        *,
+        is_jail_exit: bool = False,
     ) -> list[dict[str, Any]]:
-        if not self.graph.can_capture_on(target_node_id):
+        assert actor.color is not None
+        can_capture = (
+            is_jail_exit and target_node_id == self.graph.salida_for(actor.color)
+        ) or self.graph.can_capture_on(target_node_id)
+        if not can_capture:
             return []
         captures: list[dict[str, Any]] = []
         for other in room.participants:
@@ -338,7 +351,9 @@ class RulesEngine:
         room.consecutive_pairs = 0
         winner = room.find_participant(winner_id)
         assert winner is not None
-        room.jail_attempts_left = 3 if self._count_in_jail(winner) == 4 else 1
+        room.jail_attempts_left = (
+            3 if self._has_only_jailed_active_tokens(winner) else 1
+        )
 
     def handle_participant_disconnect_initial_roll(
         self, room: GameRoom, participant_id: str
@@ -487,20 +502,92 @@ class RulesEngine:
         )
 
     def roll_dice(self, room: GameRoom, participant_id: str) -> DiceRollOutcome:
-        """Roll 2 centralized dice for the active participant and transition turn phase."""
+        """Roll 1 or 2 centralized dice for the active participant and transition turn phase."""
         actor = self._require_active_turn(
             room, participant_id, TurnPhase.WAIT_ROLL, "match.roll_dice"
         )
+        assert actor.color is not None
+        in_jail = self._count_in_jail(actor)
+        onboard = self._onboard_tokens(actor)
+        finished_count = sum(1 for tok in actor.tokens if tok.is_finished)
+
+        # Case 0: Single-die endgame roll (3 tokens in META, last token <= 6 steps from META)
+        if (
+            finished_count == 3
+            and len(onboard) == 1
+            and in_jail == 0
+            and onboard[0].steps_from_salida >= STEPS_TO_META - 6
+        ):
+            die = self.rng.randint(1, 6)
+            single_dice = (die,)
+            room.consecutive_pairs = 0
+            last_tok = onboard[0]
+            if self.graph.advance(last_tok.node_id, actor.color, die) is not None:
+                room.pending_dice = single_dice
+                room.turn_phase = TurnPhase.WAIT_ACTION
+                return DiceRollOutcome(
+                    participant_id=participant_id,
+                    is_bot=actor.is_bot,
+                    dice=single_dice,
+                    is_pair=False,
+                    consecutive_pairs=0,
+                    jail_attempts_left=room.jail_attempts_left,
+                    has_legal_moves=True,
+                    turn_phase=TurnPhase.WAIT_ACTION,
+                )
+            actor_attempts_left = room.jail_attempts_left
+            next_id = self._advance_turn(room)
+            return DiceRollOutcome(
+                participant_id=participant_id,
+                is_bot=actor.is_bot,
+                dice=single_dice,
+                is_pair=False,
+                consecutive_pairs=0,
+                jail_attempts_left=actor_attempts_left,
+                has_legal_moves=False,
+                turn_phase=TurnPhase.WAIT_ROLL,
+                next_participant_id=next_id,
+                turn_reason="NO_LEGAL_MOVES",
+            )
+
         dice = self._roll_two_dice()
         is_pair = dice[0] == dice[1]
-        in_jail = self._count_in_jail(actor)
 
-        # Case 1: All 4 tokens in jail -> up to 3 attempts; pairs auto-exit all 4
-        if in_jail == 4:
+        # Case 1: All active un-finished tokens are in jail -> up to 3 attempts; pairs auto-exit
+        if in_jail > 0 and not onboard:
             if is_pair:
-                exited = [self._exit_from_jail(actor, tok) for tok in actor.tokens]
-                room.consecutive_pairs += 1
-                room.jail_attempts_left = 0
+                is_first_opening = (
+                    not actor.has_exited_jail_first_time and in_jail == 4
+                )
+                if is_first_opening:
+                    actor.has_exited_jail_first_time = True
+                    room.consecutive_pairs = 0
+                else:
+                    room.consecutive_pairs += 1
+
+                if room.consecutive_pairs == 3:
+                    room.pending_dice = None
+                    room.turn_phase = TurnPhase.WAIT_CROWN_CHOICE
+                    return DiceRollOutcome(
+                        participant_id=participant_id,
+                        is_bot=actor.is_bot,
+                        dice=dice,
+                        is_pair=True,
+                        consecutive_pairs=3,
+                        jail_attempts_left=room.jail_attempts_left,
+                        has_legal_moves=True,
+                        turn_phase=TurnPhase.WAIT_CROWN_CHOICE,
+                    )
+
+                jailed = [
+                    tok for tok in actor.tokens if tok.node_id.startswith("JAIL_")
+                ]
+                exited = [self._exit_from_jail(actor, tok) for tok in jailed]
+                salida_node = self.graph.salida_for(actor.color)
+                exit_captures = self._collect_and_apply_captures(
+                    room, actor, salida_node, is_jail_exit=True
+                )
+                room.jail_attempts_left = 1
                 room.pending_dice = None
                 room.turn_phase = TurnPhase.WAIT_ROLL
                 return DiceRollOutcome(
@@ -509,10 +596,11 @@ class RulesEngine:
                     dice=dice,
                     is_pair=True,
                     consecutive_pairs=room.consecutive_pairs,
-                    jail_attempts_left=0,
+                    jail_attempts_left=room.jail_attempts_left,
                     has_legal_moves=True,
                     turn_phase=TurnPhase.WAIT_ROLL,
                     auto_exited_tokens=exited,
+                    auto_exit_captures=exit_captures,
                     turn_reason="PAIRS_RETAIN",
                 )
 
@@ -636,8 +724,25 @@ class RulesEngine:
                 related_event="match.jail_choice",
             )
 
+        assert actor.color is not None
+        salida_node = self.graph.salida_for(actor.color)
+        onboard = self._onboard_tokens(actor)
+        die_val = room.pending_dice[0]
+
         if choice == "EXIT_ALL":
+            if len(jailed) == 1 and any(
+                self.graph.advance(tok.node_id, actor.color, die_val) is not None
+                for tok in onboard
+            ):
+                raise DomainError(
+                    ErrorCode.ILLEGAL_MOVE,
+                    "Con 1 ficha en cárcel y movimiento legal en tablero debes usar EXIT_ONE_AND_MOVE.",
+                    related_event="match.jail_choice",
+                )
             moved = [self._exit_from_jail(actor, tok) for tok in jailed]
+            captures = self._collect_and_apply_captures(
+                room, actor, salida_node, is_jail_exit=True
+            )
             room.pending_dice = None
             room.turn_phase = TurnPhase.WAIT_ROLL
             room.jail_attempts_left = 1
@@ -646,7 +751,7 @@ class RulesEngine:
                 is_bot=actor.is_bot,
                 action_kind="JAIL_EXIT_ALL",
                 moved_tokens=moved,
-                captures=[],
+                captures=captures,
                 turn_retained=True,
                 next_participant_id=participant_id,
                 turn_reason="PAIRS_RETAIN",
@@ -654,10 +759,10 @@ class RulesEngine:
             )
 
         if choice == "EXIT_ONE_AND_MOVE":
-            if len(jailed) == 3:
+            if len(jailed) != 1:
                 raise DomainError(
                     ErrorCode.ILLEGAL_MOVE,
-                    "With 3 tokens in jail, only EXIT_ALL is permitted.",
+                    "EXIT_ONE_AND_MOVE only applies when exactly 1 token is in jail.",
                     related_event="match.jail_choice",
                 )
             if move is None:
@@ -666,7 +771,6 @@ class RulesEngine:
                     "EXIT_ONE_AND_MOVE requires a target board move.",
                     related_event="match.jail_choice",
                 )
-            die_val = room.pending_dice[0]
             target_tok = self._validate_onboard_token_move(
                 actor,
                 token_id=move["token_id"],
@@ -674,10 +778,14 @@ class RulesEngine:
                 steps=die_val,
                 related_event="match.jail_choice",
             )
-            moved_board, captures = self._move_onboard_token(
+            moved_jail = self._exit_from_jail(actor, jailed[0])
+            jail_captures = self._collect_and_apply_captures(
+                room, actor, salida_node, is_jail_exit=True
+            )
+            moved_board, board_captures = self._move_onboard_token(
                 room, actor, target_tok, die_val
             )
-            moved_jail = self._exit_from_jail(actor, jailed[0])
+            captures = [*jail_captures, *board_captures]
             winner_id = self._check_victory(room, actor)
             if winner_id is not None:
                 return MoveOutcome(
@@ -762,115 +870,136 @@ class RulesEngine:
                 related_event="match.move_token",
             )
         assert actor.color is not None
-        d1, d2 = room.pending_dice
-        is_pair = d1 == d2
-
-        if len(moves) == 1:
+        if len(room.pending_dice) == 1:
+            die = room.pending_dice[0]
+            if len(moves) != 1:
+                raise DomainError(
+                    ErrorCode.ILLEGAL_MOVE,
+                    "Single-die roll accepts exactly one token movement.",
+                    related_event="match.move_token",
+                )
             intent = moves[0]
-            tid = intent["token_id"]
-            to_node = intent["to_node_id"]
-            token = actor.tokens[tid] if 0 <= tid <= 3 else None
-            if (
-                token is None
-                or token.is_finished
-                or token.node_id.startswith("JAIL_")
-            ):
-                raise DomainError(
-                    ErrorCode.ILLEGAL_MOVE,
-                    "Selected token is not active on the board.",
-                    related_event="match.move_token",
-                )
-
-            if self.graph.advance(token.node_id, actor.color, d1 + d2) == to_node:
-                action_kind = "MOVE_SUM"
-                moved_rec, captures = self._move_onboard_token(
-                    room, actor, token, d1 + d2
-                )
-                moved_tokens = [moved_rec]
-            else:
-                if self._has_full_two_dice_move(actor, (d1, d2)):
-                    raise DomainError(
-                        ErrorCode.ILLEGAL_MOVE,
-                        "Cannot move a single die when a full two-dice move is legal.",
-                        related_event="match.move_token",
-                    )
-                matched_die = next(
-                    (
-                        die
-                        for die in (d1, d2)
-                        if self.graph.advance(token.node_id, actor.color, die)
-                        == to_node
-                    ),
-                    None,
-                )
-                if matched_die is None:
-                    raise DomainError(
-                        ErrorCode.ILLEGAL_MOVE,
-                        "Destination does not match available die steps.",
-                        related_event="match.move_token",
-                    )
-                action_kind = "MOVE_SINGLE"
-                moved_rec, captures = self._move_onboard_token(
-                    room, actor, token, matched_die
-                )
-                moved_tokens = [moved_rec]
-
-        elif len(moves) == 2:
-            m1, m2 = moves[0], moves[1]
-            if m1["token_id"] == m2["token_id"]:
-                raise DomainError(
-                    ErrorCode.ILLEGAL_MOVE,
-                    "MOVE_SPLIT requires two distinct tokens.",
-                    related_event="match.move_token",
-                )
-            pairing: tuple[int, int] | None = None
-            for step_a, step_b in ((d1, d2), (d2, d1)):
-                tok_a = (
-                    actor.tokens[m1["token_id"]]
-                    if 0 <= m1["token_id"] <= 3
-                    else None
-                )
-                tok_b = (
-                    actor.tokens[m2["token_id"]]
-                    if 0 <= m2["token_id"] <= 3
-                    else None
-                )
-                if (
-                    tok_a is not None
-                    and tok_b is not None
-                    and not tok_a.is_finished
-                    and not tok_b.is_finished
-                    and not tok_a.node_id.startswith("JAIL_")
-                    and not tok_b.node_id.startswith("JAIL_")
-                    and self.graph.advance(tok_a.node_id, actor.color, step_a)
-                    == m1["to_node_id"]
-                    and self.graph.advance(tok_b.node_id, actor.color, step_b)
-                    == m2["to_node_id"]
-                ):
-                    pairing = (step_a, step_b)
-                    break
-
-            if pairing is None:
-                raise DomainError(
-                    ErrorCode.ILLEGAL_MOVE,
-                    "Split move does not match the rolled dice values.",
-                    related_event="match.move_token",
-                )
-            action_kind = "MOVE_SPLIT"
-            moved_a, cap_a = self._move_onboard_token(
-                room, actor, actor.tokens[m1["token_id"]], pairing[0]
-            )
-            moved_b, cap_b = self._move_onboard_token(
-                room, actor, actor.tokens[m2["token_id"]], pairing[1]
-            )
-            moved_tokens = [moved_a, moved_b]
-            captures = [*cap_a, *cap_b]
-        else:
-            raise DomainError(
-                ErrorCode.INVALID_PAYLOAD,
-                "moves must contain 1 or 2 token movements.",
+            token = self._validate_onboard_token_move(
+                actor,
+                token_id=intent["token_id"],
+                to_node_id=intent["to_node_id"],
+                steps=die,
                 related_event="match.move_token",
             )
+            action_kind = "MOVE_SINGLE"
+            moved_rec, captures = self._move_onboard_token(room, actor, token, die)
+            moved_tokens = [moved_rec]
+            is_pair = False
+        else:
+            d1, d2 = room.pending_dice
+            is_pair = d1 == d2
+
+            if len(moves) == 1:
+                intent = moves[0]
+                tid = intent["token_id"]
+                to_node = intent["to_node_id"]
+                token = actor.tokens[tid] if 0 <= tid <= 3 else None
+                if (
+                    token is None
+                    or token.is_finished
+                    or token.node_id.startswith("JAIL_")
+                ):
+                    raise DomainError(
+                        ErrorCode.ILLEGAL_MOVE,
+                        "Selected token is not active on the board.",
+                        related_event="match.move_token",
+                    )
+
+                if self.graph.advance(token.node_id, actor.color, d1 + d2) == to_node:
+                    action_kind = "MOVE_SUM"
+                    moved_rec, captures = self._move_onboard_token(
+                        room, actor, token, d1 + d2
+                    )
+                    moved_tokens = [moved_rec]
+                else:
+                    if self._has_full_two_dice_move(actor, (d1, d2)):
+                        raise DomainError(
+                            ErrorCode.ILLEGAL_MOVE,
+                            "Cannot move a single die when a full two-dice move is legal.",
+                            related_event="match.move_token",
+                        )
+                    matched_die = next(
+                        (
+                            die
+                            for die in (d1, d2)
+                            if self.graph.advance(token.node_id, actor.color, die)
+                            == to_node
+                        ),
+                        None,
+                    )
+                    if matched_die is None:
+                        raise DomainError(
+                            ErrorCode.ILLEGAL_MOVE,
+                            "Destination does not match available die steps.",
+                            related_event="match.move_token",
+                        )
+                    action_kind = "MOVE_SINGLE"
+                    moved_rec, captures = self._move_onboard_token(
+                        room, actor, token, matched_die
+                    )
+                    moved_tokens = [moved_rec]
+
+            elif len(moves) == 2:
+                m1, m2 = moves[0], moves[1]
+                if m1["token_id"] == m2["token_id"]:
+                    raise DomainError(
+                        ErrorCode.ILLEGAL_MOVE,
+                        "MOVE_SPLIT requires two distinct tokens.",
+                        related_event="match.move_token",
+                    )
+                pairing: tuple[int, int] | None = None
+                for step_a, step_b in ((d1, d2), (d2, d1)):
+                    tok_a = (
+                        actor.tokens[m1["token_id"]]
+                        if 0 <= m1["token_id"] <= 3
+                        else None
+                    )
+                    tok_b = (
+                        actor.tokens[m2["token_id"]]
+                        if 0 <= m2["token_id"] <= 3
+                        else None
+                    )
+                    if (
+                        tok_a is not None
+                        and tok_b is not None
+                        and not tok_a.is_finished
+                        and not tok_b.is_finished
+                        and not tok_a.node_id.startswith("JAIL_")
+                        and not tok_b.node_id.startswith("JAIL_")
+                        and self.graph.advance(tok_a.node_id, actor.color, step_a)
+                        == m1["to_node_id"]
+                        and self.graph.advance(tok_b.node_id, actor.color, step_b)
+                        == m2["to_node_id"]
+                    ):
+                        pairing = (step_a, step_b)
+                        break
+
+                if pairing is None:
+                    raise DomainError(
+                        ErrorCode.ILLEGAL_MOVE,
+                        "Split move does not match the rolled dice values.",
+                        related_event="match.move_token",
+                    )
+                action_kind = "MOVE_SPLIT"
+                moved_a, cap_a = self._move_onboard_token(
+                    room, actor, actor.tokens[m1["token_id"]], pairing[0]
+                )
+                moved_b, cap_b = self._move_onboard_token(
+                    room, actor, actor.tokens[m2["token_id"]], pairing[1]
+                )
+                moved_tokens = [moved_a, moved_b]
+                captures = [*cap_a, *cap_b]
+            else:
+                raise DomainError(
+                    ErrorCode.INVALID_PAYLOAD,
+                    "moves must contain 1 or 2 token movements.",
+                    related_event="match.move_token",
+                )
 
         winner_id = self._check_victory(room, actor)
         if winner_id is not None:
@@ -890,7 +1019,7 @@ class RulesEngine:
             room.pending_dice = None
             room.turn_phase = TurnPhase.WAIT_ROLL
             room.jail_attempts_left = (
-                3 if self._count_in_jail(actor) == 4 else 1
+                3 if self._has_only_jailed_active_tokens(actor) else 1
             )
             return MoveOutcome(
                 actor_participant_id=participant_id,
@@ -972,15 +1101,20 @@ class RulesEngine:
                 winner_participant_id=winner_id,
             )
 
-        next_id = self._advance_turn(room)
+        room.pending_dice = None
+        room.consecutive_pairs = 0
+        room.turn_phase = TurnPhase.WAIT_ROLL
+        room.jail_attempts_left = (
+            3 if self._has_only_jailed_active_tokens(actor) else 1
+        )
         return MoveOutcome(
             actor_participant_id=participant_id,
             is_bot=actor.is_bot,
             action_kind="CROWN",
             moved_tokens=moved,
             captures=[],
-            turn_retained=False,
-            next_participant_id=next_id,
-            turn_reason="NORMAL",
+            turn_retained=True,
+            next_participant_id=participant_id,
+            turn_reason="PAIRS_RETAIN",
             winner_participant_id=None,
         )

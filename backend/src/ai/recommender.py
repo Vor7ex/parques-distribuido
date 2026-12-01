@@ -83,7 +83,7 @@ class HeuristicRecommender:
         room: GameRoom,
         participant_id: str,
         *,
-        dice: tuple[int, int] | None = None,
+        dice: tuple[int, ...] | None = None,
     ) -> MoveRecommendation | None:
         """Return the highest-scoring MoveRecommendation for participant_id, or None if no legal play."""
         actor = room.find_participant(participant_id)
@@ -145,18 +145,39 @@ class HeuristicRecommender:
         ]
 
     def _enumerate_action_candidates(
-        self, actor: Participant, dice: tuple[int, int]
+        self, actor: Participant, dice: tuple[int, ...]
     ) -> list[_CandidateAction]:
         assert actor.color is not None
-        d1, d2 = dice
-        jailed = [tok for tok in actor.tokens if tok.node_id.startswith("JAIL_")]
         onboard = [
             tok
             for tok in actor.tokens
             if not tok.is_finished and not tok.node_id.startswith("JAIL_")
         ]
+        if len(dice) == 1:
+            die = dice[0]
+            single_candidates: list[_CandidateAction] = []
+            for tok in onboard:
+                to_node = self._graph.advance(tok.node_id, actor.color, die)
+                if to_node is not None:
+                    single_candidates.append(
+                        _CandidateAction(
+                            action_kind="MOVE_SINGLE",
+                            moves=[
+                                PlannedStep(
+                                    token_id=tok.token_id,
+                                    from_node=tok.node_id,
+                                    to_node=to_node,
+                                    steps=die,
+                                )
+                            ],
+                        )
+                    )
+            return single_candidates
 
-        # FR-005: pairs with 1..3 tokens in jail require jail choice action kinds.
+        d1, d2 = dice
+        jailed = [tok for tok in actor.tokens if tok.node_id.startswith("JAIL_")]
+
+        # Regla #3: pairs with 1 in jail & onboard use EXIT_ONE_AND_MOVE when legal; 2+ in jail use EXIT_ALL.
         if d1 == d2 and 1 <= len(jailed) <= 3:
             salida = self._graph.salida_for(actor.color)
             exit_all = _CandidateAction(
@@ -171,13 +192,13 @@ class HeuristicRecommender:
                     for tok in jailed
                 ],
             )
-            candidates = [exit_all]
-            if len(jailed) in (1, 2):
+            if len(jailed) == 1 and onboard:
                 jail_tok = jailed[0]
+                one_and_move: list[_CandidateAction] = []
                 for tok in onboard:
                     to_node = self._graph.advance(tok.node_id, actor.color, d1)
                     if to_node is not None:
-                        candidates.append(
+                        one_and_move.append(
                             _CandidateAction(
                                 action_kind="JAIL_EXIT_ONE_AND_MOVE",
                                 moves=[
@@ -196,7 +217,9 @@ class HeuristicRecommender:
                                 ],
                             )
                         )
-            return candidates
+                if one_and_move:
+                    return one_and_move
+            return [exit_all]
 
         if not onboard:
             return []
@@ -314,7 +337,10 @@ class HeuristicRecommender:
         # Collect distinct captured rival tokens across all final destination nodes.
         captured_victims: dict[tuple[str, int], Token] = {}
         for step in candidate.moves:
-            if not self._graph.can_capture_on(step.to_node):
+            can_capture_step = self._graph.can_capture_on(
+                step.to_node
+            ) or step.from_node.startswith("JAIL_")
+            if not can_capture_step:
                 continue
             for other in room.participants:
                 if (
@@ -387,7 +413,10 @@ class HeuristicRecommender:
 
             if (
                 capture_step is None
-                and self._graph.can_capture_on(step.to_node)
+                and (
+                    self._graph.can_capture_on(step.to_node)
+                    or step.from_node.startswith("JAIL_")
+                )
                 and any(v.node_id == step.to_node for v in captured_victims.values())
             ):
                 capture_step = step

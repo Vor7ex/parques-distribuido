@@ -46,9 +46,11 @@ def _require_non_negative(value: int, field_name: str) -> None:
         raise ValueError(f"{field_name} must be non-negative")
 
 
-def _require_dice_pair(dice: tuple[int, int], field_name: str) -> None:
-    if len(dice) != 2 or any(not (1 <= die <= 6) for die in dice):
-        raise ValueError(f"{field_name} must be a pair of dice values in 1..6")
+def _require_dice(dice: tuple[int, ...], field_name: str) -> None:
+    if len(dice) not in (1, 2) or any(not (1 <= die <= 6) for die in dice):
+        raise ValueError(
+            f"{field_name} must contain 1 or 2 dice values in 1..6"
+        )
 
 
 def _require_node_id(node_id: str, field_name: str) -> None:
@@ -145,6 +147,7 @@ class Participant:
     color: PlayerColor | None = None
     connection_status: str = "CONNECTED"
     tokens: list[Token] = field(default_factory=list)
+    has_exited_jail_first_time: bool = False
 
     def __post_init__(self) -> None:
         _require_non_empty(self.participant_id, "participant_id")
@@ -177,7 +180,7 @@ class GameRoom:
     turn_phase: TurnPhase = TurnPhase.WAIT_INITIAL_ROLL
     turn_deadline_ms: int | None = None
     initial_rolls: dict[str, int] = field(default_factory=dict)
-    pending_dice: tuple[int, int] | None = None
+    pending_dice: tuple[int, ...] | None = None
     consecutive_pairs: int = 0
     jail_attempts_left: int = 0
     synced_epoch_offset_ms: int = 0
@@ -204,7 +207,7 @@ class GameRoom:
         ):
             raise ValueError("active_turn_index out of bounds for turn_order")
         if self.pending_dice is not None:
-            _require_dice_pair(self.pending_dice, "pending_dice")
+            _require_dice(self.pending_dice, "pending_dice")
         _require_range(self.consecutive_pairs, 0, 3, "consecutive_pairs")
         _require_range(self.jail_attempts_left, 0, 3, "jail_attempts_left")
 
@@ -238,7 +241,7 @@ class MoveRecommendation:
 
     recommendation_id: str
     participant_id: str
-    dice: tuple[int, int]
+    dice: tuple[int, ...]
     action_kind: str
     moves: list[PlannedStep]
     justification: str
@@ -247,7 +250,7 @@ class MoveRecommendation:
     def __post_init__(self) -> None:
         _require_non_empty(self.recommendation_id, "recommendation_id")
         _require_non_empty(self.participant_id, "participant_id")
-        _require_dice_pair(self.dice, "dice")
+        _require_dice(self.dice, "dice")
         if self.action_kind not in _ACTION_KINDS:
             raise ValueError(f"Invalid action_kind: {self.action_kind!r}")
         _require_non_empty(self.justification, "justification")

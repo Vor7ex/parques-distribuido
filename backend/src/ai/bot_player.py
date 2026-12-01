@@ -39,7 +39,7 @@ class BotPlayer:
         room: GameRoom,
         bot_id: str,
         *,
-        dice: tuple[int, int] | None = None,
+        dice: tuple[int, ...] | None = None,
     ) -> MoveRecommendation | None:
         """Select the top heuristic play for bot_id in the current room state."""
         return self._recommender.recommend(room, bot_id, dice=dice)
@@ -57,7 +57,7 @@ class BotPlayer:
         room: GameRoom,
         bot_id: str,
         *,
-        dice: tuple[int, int] | None = None,
+        dice: tuple[int, ...] | None = None,
     ) -> bool:
         """Execute the Bot's decided action through MatchService; returns False if none legal."""
         rec = self.choose_recommendation(room, bot_id, dice=dice)
