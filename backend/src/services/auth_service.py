@@ -45,7 +45,7 @@ class AuthService:
         if not isinstance(username, str) or not isinstance(password, str):
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
-                "Username and password must be strings.",
+                "El usuario y la contraseña deben ser texto válido.",
                 related_event="auth.register",
             )
 
@@ -53,13 +53,13 @@ class AuthService:
         if USERNAME_RE.fullmatch(clean_username) is None:
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
-                "Username must be 3..24 characters using letters, numbers, '_' or '-'.",
+                "El usuario debe tener entre 3 y 24 caracteres (letras, números, '_' o '-').",
                 related_event="auth.register",
             )
         if not (_MIN_PASSWORD_LEN <= len(password) <= _MAX_PASSWORD_LEN):
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
-                "Password must be between 6 and 128 characters.",
+                "La contraseña debe tener entre 6 y 128 caracteres.",
                 related_event="auth.register",
             )
 
@@ -78,13 +78,13 @@ class AuthService:
         if not isinstance(socket_id, str) or not socket_id.strip():
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
-                "A valid socket identifier is required.",
+                "Se requiere una conexión válida para iniciar sesión.",
                 related_event="auth.login",
             )
         if not isinstance(username, str) or not isinstance(password, str):
             raise DomainError(
                 ErrorCode.INVALID_CREDENTIALS,
-                "Invalid username or password.",
+                "Usuario o contraseña incorrectos.",
                 related_event="auth.login",
             )
 
@@ -93,7 +93,7 @@ class AuthService:
         if account is None:
             raise DomainError(
                 ErrorCode.INVALID_CREDENTIALS,
-                "Invalid username or password.",
+                "Usuario o contraseña incorrectos.",
                 related_event="auth.login",
             )
 
@@ -101,7 +101,7 @@ class AuthService:
         if not hmac.compare_digest(expected_hash, account.password_hash):
             raise DomainError(
                 ErrorCode.INVALID_CREDENTIALS,
-                "Invalid username or password.",
+                "Usuario o contraseña incorrectos.",
                 related_event="auth.login",
             )
 
@@ -130,7 +130,7 @@ class AuthService:
         if not isinstance(session_token, str) or not session_token:
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
-                "Authentication required.",
+                "Debes iniciar sesión para continuar.",
             )
 
         with self._lock:
@@ -138,12 +138,12 @@ class AuthService:
             if session is None:
                 raise DomainError(
                     ErrorCode.UNAUTHENTICATED,
-                    "Invalid or expired session token.",
+                    "Tu sesión es inválida o ha expirado.",
                 )
             if socket_id is not None and session.socket_id != socket_id:
                 raise DomainError(
                     ErrorCode.UNAUTHENTICATED,
-                    "Session does not belong to this connection.",
+                    "La sesión no pertenece a esta conexión.",
                 )
             session.last_seen_ms = now_ms()
             return replace(session)
@@ -158,7 +158,7 @@ class AuthService:
         if not isinstance(session_token, str) or not session_token:
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
-                "Authentication required.",
+                "Debes iniciar sesión para continuar.",
                 related_event="auth.logout",
             )
 
@@ -169,7 +169,7 @@ class AuthService:
             ):
                 raise DomainError(
                     ErrorCode.UNAUTHENTICATED,
-                    "Invalid or expired session token.",
+                    "Tu sesión es inválida o ha expirado.",
                     related_event="auth.logout",
                 )
             self._sessions_by_token.pop(session_token, None)

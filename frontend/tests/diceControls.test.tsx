@@ -348,4 +348,26 @@ describe('components/DiceControls (T036)', () => {
       screen.getByText(/mueve una ficha marcada 5 casillas y la otra 2 casillas hacia adelante./i),
     ).toBeInTheDocument();
   });
+
+  it('displays JAIL_EXIT_ONE_AND_MOVE recommendation steps ignoring the 0-step jail exit entry', () => {
+    renderDiceControls({
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [3, 3],
+      recommendation: {
+        recommendation_id: 'rec-jail-one',
+        dice: [3, 3],
+        action_kind: 'JAIL_EXIT_ONE_AND_MOVE',
+        suggested_moves: [
+          { token_id: 0, from_node_id: 'JAIL_GREEN', to_node_id: 'TRACK_51', steps: 0 },
+          { token_id: 1, from_node_id: 'TRACK_55', to_node_id: 'TRACK_58', steps: 3 },
+        ],
+        justification: 'Saca 1 ficha de la cárcel y avanza la ficha #2 hasta TRACK_58.',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /sugerir mejor jugada/i }));
+    expect(
+      screen.getByText(/saca una ficha de la cárcel y mueve la ficha marcada 3 casillas hacia adelante\./i),
+    ).toBeInTheDocument();
+  });
 });

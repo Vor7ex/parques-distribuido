@@ -40,19 +40,19 @@ class RoomService:
             if self._room.status is not RoomStatus.WAITING:
                 raise DomainError(
                     ErrorCode.ROOM_LOCKED,
-                    "The game room is locked while a match is active.",
+                    "La sala está bloqueada porque hay una partida en curso.",
                     related_event="room.join",
                 )
             if any(p.participant_id == user_id for p in self._room.participants):
                 raise DomainError(
                     ErrorCode.ALREADY_IN_ROOM,
-                    "You are already inside the global room.",
+                    "Ya te encuentras dentro de la sala.",
                     related_event="room.join",
                 )
             if len(self._room.participants) >= 4:
                 raise DomainError(
                     ErrorCode.ROOM_FULL,
-                    "The game room already has the maximum of 4 participants.",
+                    "La sala ya alcanzó el máximo de 4 participantes.",
                     related_event="room.join",
                 )
 
@@ -77,7 +77,7 @@ class RoomService:
         except ValueError as exc:
             raise DomainError(
                 ErrorCode.INVALID_PAYLOAD,
-                "Invalid player color requested.",
+                "El color seleccionado no es válido.",
                 related_event="room.select_color",
             ) from exc
 
@@ -85,7 +85,7 @@ class RoomService:
             if self._room.status is not RoomStatus.WAITING:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
-                    "Colors can only be changed while the room is waiting.",
+                    "Solo puedes cambiar de color mientras la sala está en espera.",
                     related_event="room.select_color",
                 )
 
@@ -93,7 +93,7 @@ class RoomService:
             if target is None:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
-                    "You must join the room before selecting a color.",
+                    "Debes entrar a la sala antes de elegir un color.",
                     related_event="room.select_color",
                 )
 
@@ -103,7 +103,7 @@ class RoomService:
             ):
                 raise DomainError(
                     ErrorCode.COLOR_TAKEN,
-                    f"Color {resolved_color.value} is already taken by another participant.",
+                    "Ese color ya está ocupado por otro participante.",
                     related_event="room.select_color",
                 )
 
@@ -116,7 +116,7 @@ class RoomService:
             if self._room.status is not RoomStatus.WAITING:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
-                    "Cannot leave waiting room while a match is active.",
+                    "No puedes salir de la sala de espera con una partida activa.",
                     related_event="room.leave",
                 )
 
@@ -124,7 +124,7 @@ class RoomService:
             if target is None:
                 raise DomainError(
                     ErrorCode.INVALID_PHASE,
-                    "You are not currently in the room.",
+                    "No te encuentras en la sala en este momento.",
                     related_event="room.leave",
                 )
 
@@ -156,7 +156,7 @@ class RoomService:
             except ValueError as exc:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "Invalid Bot color requested.",
+                    "El color solicitado para el Bot no es válido.",
                     related_event="room.add_bot",
                 ) from exc
 
@@ -164,13 +164,13 @@ class RoomService:
             self._require_host_waiting(
                 requester_user_id,
                 related_event="room.add_bot",
-                phase_msg="Bots can only be added while the room is waiting.",
-                host_msg="Only the room host can add Bots.",
+                phase_msg="Solo se pueden agregar Bots mientras la sala está en espera.",
+                host_msg="Solo el anfitrión de la sala puede agregar Bots.",
             )
             if len(self._room.participants) >= 4:
                 raise DomainError(
                     ErrorCode.ROOM_FULL,
-                    "The game room already has the maximum of 4 participants.",
+                    "La sala ya alcanzó el máximo de 4 participantes.",
                     related_event="room.add_bot",
                 )
 
@@ -185,13 +185,13 @@ class RoomService:
                 if resolved_color is None:
                     raise DomainError(
                         ErrorCode.ROOM_FULL,
-                        "No colors remain available in the room.",
+                        "No quedan colores disponibles en la sala.",
                         related_event="room.add_bot",
                     )
             elif resolved_color in taken_colors:
                 raise DomainError(
                     ErrorCode.COLOR_TAKEN,
-                    f"Color {resolved_color.value} is already taken by another participant.",
+                    "Ese color ya está ocupado por otro participante.",
                     related_event="room.add_bot",
                 )
 
@@ -213,14 +213,14 @@ class RoomService:
             self._require_host_waiting(
                 requester_user_id,
                 related_event="room.remove_bot",
-                phase_msg="Bots can only be removed while the room is waiting.",
-                host_msg="Only the room host can remove Bots.",
+                phase_msg="Solo se pueden quitar Bots mientras la sala está en espera.",
+                host_msg="Solo el anfitrión de la sala puede quitar Bots.",
             )
             target = self._room.find_participant(participant_id)
             if target is None or not target.is_bot:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "Requested Bot participant was not found in the room.",
+                    "No se encontró el Bot solicitado en la sala.",
                     related_event="room.remove_bot",
                 )
             self._remove_and_reassign_host(participant_id)
@@ -232,19 +232,19 @@ class RoomService:
             self._require_host_waiting(
                 requester_user_id,
                 related_event="room.start_match",
-                phase_msg="Match can only start while the room is in WAITING status.",
-                host_msg="Only the room host can start the match.",
+                phase_msg="La partida solo puede iniciar mientras la sala está en espera.",
+                host_msg="Solo el anfitrión de la sala puede iniciar la partida.",
             )
             if len(self._room.participants) < 2:
                 raise DomainError(
                     ErrorCode.NOT_ENOUGH_PLAYERS,
-                    "At least 2 participants are required to start a match.",
+                    "Se necesitan al menos 2 participantes para iniciar la partida.",
                     related_event="room.start_match",
                 )
             if any(p.color is None for p in self._room.participants):
                 raise DomainError(
                     ErrorCode.COLOR_REQUIRED,
-                    "All participants must choose a color before starting.",
+                    "Todos los participantes deben elegir un color antes de iniciar.",
                     related_event="room.start_match",
                 )
             return self._room

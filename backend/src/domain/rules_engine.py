@@ -135,7 +135,7 @@ class RulesEngine:
         if room.status is not RoomStatus.IN_PROGRESS or not room.turn_order:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Match is not currently in progress.",
+                "La partida no está en curso en este momento.",
                 related_event=related_event,
             )
         active_id = room.turn_order[room.active_turn_index]
@@ -148,14 +148,14 @@ class RulesEngine:
         if room.turn_phase is not expected_phase:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                f"Action {related_event} is not valid during phase {room.turn_phase.value}.",
+                "La acción no es válida en la fase actual del turno.",
                 related_event=related_event,
             )
         participant = room.find_participant(participant_id)
         if participant is None:
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
-                "Active participant not found in room.",
+                "No se encontró al participante activo en la sala.",
                 related_event=related_event,
             )
         return participant
@@ -418,14 +418,14 @@ class RulesEngine:
         if room.status is not RoomStatus.INITIAL_ROLL:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Initial roll is only allowed during INITIAL_ROLL phase.",
+                "La tirada inicial solo está permitida en la fase INITIAL_ROLL.",
                 related_event="match.roll_initial",
             )
         participant = room.find_participant(participant_id)
         if participant is None or participant.connection_status != "CONNECTED":
             raise DomainError(
                 ErrorCode.UNAUTHENTICATED,
-                "Participant is not part of this match.",
+                "El participante no hace parte de esta partida.",
                 related_event="match.roll_initial",
             )
 
@@ -440,13 +440,13 @@ class RulesEngine:
         if participant_id not in state.eligible_ids:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Participant is not part of the active initial tie-break round.",
+                "El participante no participa en esta ronda de desempate.",
                 related_event="match.roll_initial",
             )
         if participant_id in state.round_rolls:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Participant has already rolled in this initial round.",
+                "Ya realizaste tu tirada inicial en esta ronda.",
                 related_event="match.roll_initial",
             )
 
@@ -713,14 +713,14 @@ class RulesEngine:
         if room.pending_dice is None or room.pending_dice[0] != room.pending_dice[1]:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Jail choice requires an active pair roll.",
+                "La salida de cárcel requiere haber sacado pares.",
                 related_event="match.jail_choice",
             )
         jailed = [tok for tok in actor.tokens if tok.node_id.startswith("JAIL_")]
         if not (1 <= len(jailed) <= 3):
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "Jail choice is only valid with 1 to 3 tokens in jail.",
+                "Esta opción solo aplica cuando tienes entre 1 y 3 fichas en la cárcel.",
                 related_event="match.jail_choice",
             )
 
@@ -762,13 +762,13 @@ class RulesEngine:
             if len(jailed) != 1:
                 raise DomainError(
                     ErrorCode.ILLEGAL_MOVE,
-                    "EXIT_ONE_AND_MOVE only applies when exactly 1 token is in jail.",
+                    "Solo puedes salir con una ficha y mover otra cuando tienes exactamente 1 ficha en la cárcel.",
                     related_event="match.jail_choice",
                 )
             if move is None:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "EXIT_ONE_AND_MOVE requires a target board move.",
+                    "Debes indicar la ficha y casilla destino para el movimiento.",
                     related_event="match.jail_choice",
                 )
             target_tok = self._validate_onboard_token_move(
@@ -834,21 +834,21 @@ class RulesEngine:
         if not (0 <= token_id <= 3):
             raise DomainError(
                 ErrorCode.ILLEGAL_MOVE,
-                "Invalid token_id.",
+                "Ficha inválida.",
                 related_event=related_event,
             )
         token = actor.tokens[token_id]
         if token.is_finished or token.node_id.startswith("JAIL_"):
             raise DomainError(
                 ErrorCode.ILLEGAL_MOVE,
-                "Selected token is not active on the board.",
+                "La ficha seleccionada no está activa en el tablero.",
                 related_event=related_event,
             )
         expected_node = self.graph.advance(token.node_id, actor.color, steps)
         if expected_node != to_node_id:
             raise DomainError(
                 ErrorCode.ILLEGAL_MOVE,
-                f"Token {token_id} cannot reach {to_node_id} in {steps} steps.",
+                f"La ficha no puede llegar a {to_node_id} avanzando {steps} casillas.",
                 related_event=related_event,
             )
         return token
@@ -866,7 +866,7 @@ class RulesEngine:
         if room.pending_dice is None:
             raise DomainError(
                 ErrorCode.INVALID_PHASE,
-                "No pending dice to apply move.",
+                "No hay dados pendientes para mover.",
                 related_event="match.move_token",
             )
         assert actor.color is not None
@@ -875,7 +875,7 @@ class RulesEngine:
             if len(moves) != 1:
                 raise DomainError(
                     ErrorCode.ILLEGAL_MOVE,
-                    "Single-die roll accepts exactly one token movement.",
+                    "Con un solo dado solo puedes mover una ficha.",
                     related_event="match.move_token",
                 )
             intent = moves[0]
@@ -906,7 +906,7 @@ class RulesEngine:
                 ):
                     raise DomainError(
                         ErrorCode.ILLEGAL_MOVE,
-                        "Selected token is not active on the board.",
+                        "La ficha seleccionada no está activa en el tablero.",
                         related_event="match.move_token",
                     )
 
@@ -920,7 +920,7 @@ class RulesEngine:
                     if self._has_full_two_dice_move(actor, (d1, d2)):
                         raise DomainError(
                             ErrorCode.ILLEGAL_MOVE,
-                            "Cannot move a single die when a full two-dice move is legal.",
+                            "Debes usar ambos dados mientras exista una jugada legal completa.",
                             related_event="match.move_token",
                         )
                     matched_die = next(
@@ -935,7 +935,7 @@ class RulesEngine:
                     if matched_die is None:
                         raise DomainError(
                             ErrorCode.ILLEGAL_MOVE,
-                            "Destination does not match available die steps.",
+                            "El destino no coincide con el valor de los dados disponibles.",
                             related_event="match.move_token",
                         )
                     action_kind = "MOVE_SINGLE"
@@ -949,7 +949,7 @@ class RulesEngine:
                 if m1["token_id"] == m2["token_id"]:
                     raise DomainError(
                         ErrorCode.ILLEGAL_MOVE,
-                        "MOVE_SPLIT requires two distinct tokens.",
+                        "Para dividir los dados debes mover dos fichas distintas.",
                         related_event="match.move_token",
                     )
                 pairing: tuple[int, int] | None = None
@@ -982,7 +982,7 @@ class RulesEngine:
                 if pairing is None:
                     raise DomainError(
                         ErrorCode.ILLEGAL_MOVE,
-                        "Split move does not match the rolled dice values.",
+                        "La división de movimientos no coincide con los dados obtenidos.",
                         related_event="match.move_token",
                     )
                 action_kind = "MOVE_SPLIT"
@@ -997,7 +997,7 @@ class RulesEngine:
             else:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "moves must contain 1 or 2 token movements.",
+                    "La jugada debe contener 1 o 2 movimientos de ficha.",
                     related_event="match.move_token",
                 )
 
@@ -1061,14 +1061,14 @@ class RulesEngine:
         if not (0 <= token_id <= 3):
             raise DomainError(
                 ErrorCode.ILLEGAL_MOVE,
-                "Invalid token_id for crowning.",
+                "Ficha inválida para coronar.",
                 related_event="match.crown_token",
             )
         token = actor.tokens[token_id]
         if token.is_finished:
             raise DomainError(
                 ErrorCode.ILLEGAL_MOVE,
-                "Cannot crown a token that is already in META.",
+                "No puedes coronar una ficha que ya está en META.",
                 related_event="match.crown_token",
             )
 

@@ -7,6 +7,7 @@ import os
 import socket
 import struct
 import threading
+import time
 
 import pytest
 
@@ -99,6 +100,9 @@ def test_client_thread_handshake_message_and_clean_close() -> None:
     thread.start()
     try:
         _send_client_handshake(client_sock)
+        deadline = time.monotonic() + 0.5
+        while "sock-1" not in registry.active_ids() and time.monotonic() < deadline:
+            time.sleep(0.005)
         assert "sock-1" in registry.active_ids()
 
         client_sock.sendall(
@@ -219,6 +223,9 @@ def test_concurrent_unicast_and_broadcast_delivery() -> None:
             threads.append(t)
             client_socks[sid] = cli
 
+        deadline = time.monotonic() + 0.5
+        while set(registry.active_ids()) != {"c1", "c2", "c3"} and time.monotonic() < deadline:
+            time.sleep(0.005)
         assert set(registry.active_ids()) == {"c1", "c2", "c3"}
 
         # Drop c3 abruptly mid-test; broadcast to c1 and c2 must still succeed.

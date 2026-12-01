@@ -60,7 +60,8 @@ function summarizeRecommendation(
       : 'Saca tus fichas de la cárcel y conserva el turno.';
   }
   if (actionKind === 'JAIL_EXIT_ONE_AND_MOVE') {
-    const steps = moves[0]?.steps ?? dice[0];
+    const boardStep = moves.find((step) => step.steps > 0);
+    const steps = boardStep?.steps ?? dice[0];
     return `Saca una ficha de la cárcel y mueve la ficha marcada ${steps} casillas hacia adelante.`;
   }
   if (actionKind === 'MOVE_SPLIT') {
