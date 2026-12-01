@@ -196,6 +196,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     return {
       ...state,
       recommendation: null,
+      notices: [],
       match: INITIAL_MATCH_STATE,
     };
   }
@@ -267,6 +268,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         recommendation: null,
+        notices: [],
         match: {
           ...INITIAL_MATCH_STATE,
           matchId: envelope.payload.match_id,

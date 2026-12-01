@@ -57,6 +57,7 @@ function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
   const result = render(
     <BoardSvg
       tokens={overrides.tokens ?? []}
+      participants={overrides.participants}
       localParticipantId={
         overrides.localParticipantId !== undefined
           ? overrides.localParticipantId
@@ -600,5 +601,60 @@ describe('components/BoardSvg (T035)', () => {
       { token_id: 0, to_node_id: 'TRACK_09' },
       { token_id: 1, to_node_id: 'TRACK_15' },
     ]);
+  });
+
+  it('displays up to 4 participant nameplates in corner jails with active turn, bot, and disconnect states', () => {
+    const { container } = renderBoard({
+      activeParticipantId: 'bot-2',
+      localParticipantId: 'p-red',
+      participants: [
+        {
+          participant_id: 'p-red',
+          display_name: 'Ana',
+          is_bot: false,
+          color: 'RED',
+          connection_status: 'CONNECTED',
+        },
+        {
+          participant_id: 'bot-2',
+          display_name: 'Bot Amarillo',
+          is_bot: true,
+          color: 'YELLOW',
+          connection_status: 'CONNECTED',
+        },
+        {
+          participant_id: 'p-blue',
+          display_name: 'Sofia',
+          is_bot: false,
+          color: 'BLUE',
+          connection_status: 'DISCONNECTED',
+        },
+        {
+          participant_id: 'p-green',
+          display_name: 'Mateo',
+          is_bot: false,
+          color: 'GREEN',
+          connection_status: 'CONNECTED',
+        },
+      ],
+    });
+
+    const redBadge = container.querySelector('[data-board-participant="p-red"]');
+    const yellowBadge = container.querySelector('[data-board-participant="bot-2"]');
+    const blueBadge = container.querySelector('[data-board-participant="p-blue"]');
+    const greenBadge = container.querySelector('[data-board-participant="p-green"]');
+
+    expect(redBadge).toHaveAttribute('data-participant-color', 'RED');
+    expect(redBadge).not.toHaveAttribute('data-active-turn');
+    expect(redBadge?.textContent).toContain('Ana');
+
+    expect(yellowBadge).toHaveAttribute('data-active-turn', 'true');
+    expect(yellowBadge?.textContent).toContain('BOT');
+
+    expect(blueBadge).toHaveAttribute('data-connection-status', 'DISCONNECTED');
+    expect(blueBadge?.textContent).toContain('Desc.');
+
+    expect(greenBadge).toHaveAttribute('data-participant-color', 'GREEN');
+    expect(greenBadge?.textContent).toContain('Mateo');
   });
 });

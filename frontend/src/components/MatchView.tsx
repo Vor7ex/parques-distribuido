@@ -17,6 +17,7 @@ import { ConnectionAlerts } from './ConnectionAlerts';
 import { DiceControls } from './DiceControls';
 import { preloadDiceSprites } from './diceAssets';
 import styles from './MatchView.module.css';
+import { TurnNoticesPanel } from './TurnNoticesPanel';
 
 const COLOR_LABELS: Record<PlayerColor, string> = {
   RED: 'Rojo',
@@ -274,7 +275,8 @@ export function MatchView() {
     preloadDiceSprites();
   }, []);
   const isConnected = state.connectionStatus === 'connected';
-  const { match, room, recommendation, clockOffsetMs, lastError } = state;
+  const { match, room, recommendation, notices, clockOffsetMs, lastError } =
+    state;
   const [shownRecommendationId, setShownRecommendationId] = useState<
     string | null
   >(null);
@@ -345,6 +347,7 @@ export function MatchView() {
       <div className={styles.layout}>
         <BoardSvg
           tokens={match.tokens}
+          participants={room.participants}
           localParticipantId={derived.localParticipantId}
           activeParticipantId={derived.activeMatchFields.activeParticipantId}
           activeColor={derived.activeMatchFields.activeColor}
@@ -395,6 +398,7 @@ export function MatchView() {
             onRollInitial={() => sendEvent('match.roll_initial', {})}
             onRollDice={() => sendEvent('match.roll_dice', {})}
           />
+          <TurnNoticesPanel notices={notices} />
         </div>
       </div>
       {match.finished && (

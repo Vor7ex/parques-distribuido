@@ -732,6 +732,7 @@ describe('state/gameStore (T017–T018)', () => {
     expect(state.match.pendingDice).toBeNull();
     expect(state.match.initialRolls).toEqual({});
     expect(state.recommendation).toBeNull();
+    expect(state.notices).toEqual([]);
   });
 
   it('preserves lastError across unrelated broadcasts and clears it on room update or new sendEvent', () => {

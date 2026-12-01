@@ -140,7 +140,7 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T040 [US3] Frontend: Procesar evento `match.player_disconnected` (`broadcast`) y estado de cierre `DEFAULT_DISCONNECT` en `frontend/src/state/gameStore.tsx` y `frontend/src/components/TurnNoticesPanel.tsx`
+- [X] T040 [US3] Frontend: Procesar evento `match.player_disconnected` (`broadcast`) y estado de cierre `DEFAULT_DISCONNECT` en `frontend/src/state/gameStore.tsx` y `frontend/src/components/TurnNoticesPanel.tsx`
 
 **Checkpoint**: Tolerancia a fallos y recuperación sin deadlock verificada independientemente.
 
@@ -160,9 +160,9 @@ description: "Task list for Sistema de Parqués Distribuido separated by Backend
 
 ### Capa Frontend (Desarrollador Frontend — React + TypeScript)
 
-- [ ] T044 [P] [US4] Frontend: Construir panel privado de jugada recomendada y justificación textual (`match.move_recommendation`) en `frontend/src/components/RecommendationPanel.tsx`
-- [ ] T045 [P] [US4] Frontend: Construir panel de avisos visibles de turnos, capturas y acciones autónomas de Bots en `frontend/src/components/TurnNoticesPanel.tsx`
-- [ ] T046 [US4] Frontend: Agregar controles de anfitrión para añadir/quitar Bots en `frontend/src/components/LobbyPanel.tsx` e integrar `RecommendationPanel` y `TurnNoticesPanel` en `frontend/src/App.tsx`
+- [X] T044 [P] [US4] Frontend: Construir panel privado de jugada recomendada y justificación textual (`match.move_recommendation`) en `frontend/src/components/RecommendationPanel.tsx`
+- [X] T045 [P] [US4] Frontend: Construir panel de avisos visibles de turnos, capturas y acciones autónomas de Bots en `frontend/src/components/TurnNoticesPanel.tsx`
+- [X] T046 [US4] Frontend: Agregar controles de anfitrión para añadir/quitar Bots en `frontend/src/components/LobbyPanel.tsx` e integrar `RecommendationPanel` y `TurnNoticesPanel` en `frontend/src/App.tsx`
 
 **Checkpoint**: Recomendador justificado y Bots autónomos integrados sin romper partidas humanas previas.
 

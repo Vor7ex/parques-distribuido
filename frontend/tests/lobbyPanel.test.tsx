@@ -669,4 +669,119 @@ describe('components/LobbyPanel (T024)', () => {
     expect(screen.getByText(/bot rojo/i)).toBeInTheDocument();
     expect(screen.getAllByText(/disponible/i)).toHaveLength(2);
   });
+
+  it('allows host to add and remove bots, hides bot controls from non-hosts, and enforces capacity/lock', async () => {
+    const user = userEvent.setup();
+    const ctrl = createControlledTransport();
+
+    render(
+      <GameProvider transport={ctrl.transport}>
+        <LobbyPanel />
+      </GameProvider>,
+    );
+
+    authenticateClient(ctrl, 'u-1', 'ana');
+    emitRoomState(
+      ctrl,
+      [
+        {
+          participant_id: 'u-1',
+          display_name: 'ana',
+          is_bot: false,
+          color: 'RED',
+          connection_status: 'CONNECTED',
+        },
+        {
+          participant_id: 'bot-1',
+          display_name: 'Bot Amarillo',
+          is_bot: true,
+          color: 'YELLOW',
+          connection_status: 'CONNECTED',
+        },
+      ],
+      'u-1',
+    );
+
+    await user.click(screen.getByRole('button', { name: /agregar bot/i }));
+    expect(ctrl.sent[0]).toMatchObject({
+      event: 'room.add_bot',
+      room_id: 'global',
+      payload: {},
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /quitar bot bot amarillo/i }),
+    );
+    expect(ctrl.sent[1]).toMatchObject({
+      event: 'room.remove_bot',
+      room_id: 'global',
+      payload: { participant_id: 'bot-1' },
+    });
+
+    // Con 4 participantes, Agregar Bot queda deshabilitado
+    emitRoomState(
+      ctrl,
+      [
+        { participant_id: 'u-1', display_name: 'ana', is_bot: false, color: 'RED', connection_status: 'CONNECTED' },
+        { participant_id: 'bot-1', display_name: 'Bot Amarillo', is_bot: true, color: 'YELLOW', connection_status: 'CONNECTED' },
+        { participant_id: 'bot-2', display_name: 'Bot Azul', is_bot: true, color: 'BLUE', connection_status: 'CONNECTED' },
+        { participant_id: 'bot-3', display_name: 'Bot Verde', is_bot: true, color: 'GREEN', connection_status: 'CONNECTED' },
+      ],
+      'u-1',
+    );
+    expect(screen.getByRole('button', { name: /agregar bot/i })).toBeDisabled();
+
+    // Si otro usuario no es anfitrión, no ve botones de agregar ni quitar bots
+    authenticateClient(ctrl, 'u-2', 'carlos');
+    emitRoomState(
+      ctrl,
+      [
+        { participant_id: 'u-1', display_name: 'ana', is_bot: false, color: 'RED', connection_status: 'CONNECTED' },
+        { participant_id: 'u-2', display_name: 'carlos', is_bot: false, color: 'BLUE', connection_status: 'CONNECTED' },
+        { participant_id: 'bot-1', display_name: 'Bot Amarillo', is_bot: true, color: 'YELLOW', connection_status: 'CONNECTED' },
+      ],
+      'u-1',
+    );
+    expect(screen.queryByRole('button', { name: /agregar bot/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /quitar bot/i })).not.toBeInTheDocument();
+  });
+
+  it('starts a 1 human + 1 bot match end-to-end via createMockServer', async () => {
+    const user = userEvent.setup();
+    const server = createMockServer({ rollDice: () => [5, 2] });
+
+    render(
+      <GameProvider transport={server}>
+        <LobbyPanel />
+      </GameProvider>,
+    );
+
+    act(() => {
+      server.send({
+        event: 'auth.register',
+        request_id: 'r-1',
+        payload: { username: 'ana', password: 'secreto123' },
+      });
+      server.send({
+        event: 'auth.login',
+        request_id: 'r-2',
+        payload: { username: 'ana', password: 'secreto123' },
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: /entrar a la sala/i }));
+
+    const colorGroup = screen.getByRole('group', { name: /selector de color/i });
+    await user.click(within(colorGroup).getByRole('button', { name: /rojo/i }));
+
+    await user.click(screen.getByRole('button', { name: /agregar bot/i }));
+    expect(screen.getAllByText(/bot amarillo/i).length).toBeGreaterThanOrEqual(1);
+
+    const startButton = screen.getByRole('button', { name: /iniciar partida/i });
+    expect(startButton).toBeEnabled();
+    await user.click(startButton);
+
+    expect(startButton).toBeDisabled();
+    expect(screen.getByRole('button', { name: /agregar bot/i })).toBeDisabled();
+  });
 });

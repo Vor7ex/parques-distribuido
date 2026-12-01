@@ -171,19 +171,25 @@ interface ParticipantListProps {
   participants: ParticipantInfo[];
   hostUserId: string | null;
   currentUserId: string | null;
+  isHost: boolean;
+  canManageBots: boolean;
+  onRemoveBot: (participantId: string) => void;
 }
 
 function ParticipantList({
   participants,
   hostUserId,
   currentUserId,
+  isHost,
+  canManageBots,
+  onRemoveBot,
 }: ParticipantListProps) {
   return (
     <div className={styles.section}>
       <h3 className={styles.sectionTitle}>Jugadores en la mesa</h3>
       <ul className={styles.list} aria-label="Participantes">
         {participants.map((participant) => {
-          const isHost = participant.participant_id === hostUserId;
+          const isHostParticipant = participant.participant_id === hostUserId;
           const isSelf = participant.participant_id === currentUserId;
           const colorMeta = participant.color
             ? COLOR_META[participant.color]
@@ -207,7 +213,7 @@ function ParticipantList({
                   {participant.display_name}
                 </span>
                 {isSelf && <span className={`${styles.tag} ${styles.tagSelf}`}>Tú</span>}
-                {isHost && <HostBadge />}
+                {isHostParticipant && <HostBadge />}
                 {participant.is_bot && <span className={styles.tag}>Bot</span>}
                 {participant.connection_status === 'DISCONNECTED' && (
                   <span className={`${styles.tag} ${styles.tagOffline}`}>
@@ -215,13 +221,26 @@ function ParticipantList({
                   </span>
                 )}
               </div>
-              <span className={styles.colorTag}>
-                <span
-                  className={`${styles.swatchDot} ${swatchClass}`}
-                  aria-hidden="true"
-                />
-                <span>{colorLabel}</span>
-              </span>
+              <div className={styles.rowActions}>
+                <span className={styles.colorTag}>
+                  <span
+                    className={`${styles.swatchDot} ${swatchClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{colorLabel}</span>
+                </span>
+                {isHost && participant.is_bot && (
+                  <button
+                    type="button"
+                    disabled={!canManageBots}
+                    aria-label={`Quitar Bot ${participant.display_name}`}
+                    className={`tactile-btn tactile-btn--secondary ${styles.removeBotBtn}`}
+                    onClick={() => onRemoveBot(participant.participant_id)}
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
             </li>
           );
         })}
@@ -303,6 +322,7 @@ interface LobbyActionsProps {
   isWaiting: boolean;
   participantCount: number;
   allHaveColor: boolean;
+  onAddBot: () => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
 }
@@ -313,6 +333,7 @@ function LobbyActions({
   isWaiting,
   participantCount,
   allHaveColor,
+  onAddBot,
   onStartMatch,
   onLeaveRoom,
 }: LobbyActionsProps) {
@@ -325,6 +346,8 @@ function LobbyActions({
     }
   }
 
+  const canAddBot =
+    isHost && isConnected && isWaiting && participantCount < 4;
   const canStart =
     isHost &&
     isConnected &&
@@ -351,6 +374,16 @@ function LobbyActions({
         >
           Salir de la sala
         </button>
+        {isHost && (
+          <button
+            type="button"
+            disabled={!canAddBot}
+            className={`tactile-btn tactile-btn--secondary ${styles.secondaryAction}`}
+            onClick={onAddBot}
+          >
+            Agregar Bot
+          </button>
+        )}
         {isHost && (
           <button
             type="button"
@@ -416,6 +449,11 @@ export function LobbyPanel() {
             participants={participants}
             hostUserId={hostUserId}
             currentUserId={currentUserId}
+            isHost={isHost}
+            canManageBots={isHost && isConnected && isWaiting}
+            onRemoveBot={(participantId) =>
+              sendEvent('room.remove_bot', { participant_id: participantId })
+            }
           />
           <ColorSelector
             participants={participants}
@@ -430,6 +468,7 @@ export function LobbyPanel() {
             isWaiting={isWaiting}
             participantCount={participants.length}
             allHaveColor={allHaveColor}
+            onAddBot={() => sendEvent('room.add_bot', {})}
             onStartMatch={() => sendEvent('room.start_match', {})}
             onLeaveRoom={() => sendEvent('room.leave', {})}
           />

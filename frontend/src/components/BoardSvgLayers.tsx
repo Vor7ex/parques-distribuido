@@ -12,6 +12,7 @@ import { COLOR_ORDER } from '../contracts/boardRules';
 import type {
   DieValue,
   NodeId,
+  ParticipantInfo,
   TokenSnapshot,
   TurnPhase,
 } from '../contracts/events';
@@ -794,6 +795,145 @@ export function TargetsOverlayLayer({
                 strokeWidth={highlightStrokeWidth}
                 transform={`translate(${node.x}, ${node.y}) rotate(${node.angleDeg})`}
               />
+            )}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+export function BoardParticipantBadgesLayer({
+  participants,
+  activeParticipantId,
+  localParticipantId,
+}: {
+  participants?: readonly ParticipantInfo[];
+  activeParticipantId: string | null;
+  localParticipantId: string | null;
+}) {
+  if (!participants || participants.length === 0) {
+    return null;
+  }
+
+  return (
+    <g pointerEvents="none">
+      {participants.map((participant) => {
+        if (!participant.color) {
+          return null;
+        }
+        const color = participant.color;
+        const jail = BOARD_LAYOUT[`JAIL_${color}` as NodeId];
+        if (!jail) {
+          return null;
+        }
+        const isTopCorner = color === 'BLUE' || color === 'YELLOW';
+        const badgeY = isTopCorner ? jail.y - 74 : jail.y + 74;
+        const isActive = participant.participant_id === activeParticipantId;
+        const isDisconnected = participant.connection_status === 'DISCONNECTED';
+        const isLocal = participant.participant_id === localParticipantId;
+        const palette = COLOR_PALETTES[color];
+
+        const maxNameLen = participant.is_bot ? 11 : isDisconnected ? 11 : 16;
+        const rawName = participant.display_name.trim() || palette.label;
+        const truncatedName =
+          rawName.length > maxNameLen
+            ? `${rawName.slice(0, maxNameLen - 1)}…`
+            : rawName;
+
+        const titleParts = [rawName, palette.label];
+        if (participant.is_bot) {
+          titleParts.push('Bot');
+        }
+        if (isLocal) {
+          titleParts.push('Tú');
+        }
+        if (isActive) {
+          titleParts.push('Turno actual');
+        }
+        if (isDisconnected) {
+          titleParts.push('Desconectado');
+        }
+
+        const pillWidth = 166;
+        const pillHeight = 24;
+        const textX = -pillWidth / 2 + 22;
+
+        return (
+          <g
+            key={participant.participant_id}
+            data-board-participant={participant.participant_id}
+            data-participant-color={color}
+            data-active-turn={isActive ? 'true' : undefined}
+            data-connection-status={participant.connection_status}
+            transform={`translate(${jail.x}, ${badgeY})`}
+            opacity={isDisconnected ? 0.56 : 1}
+          >
+            <title>{titleParts.join(' · ')}</title>
+            <rect
+              x={-pillWidth / 2}
+              y={-pillHeight / 2}
+              width={pillWidth}
+              height={pillHeight}
+              rx={12}
+              fill={isActive ? palette.softFill : '#ffffff'}
+              stroke={isActive ? palette.fill : '#1e1915'}
+              strokeWidth={isActive ? 2.5 : 1.75}
+            />
+            <circle
+              cx={-pillWidth / 2 + 12}
+              cy={0}
+              r={4.5}
+              fill={isDisconnected ? '#9ca3af' : palette.fill}
+              stroke="#1e1915"
+              strokeWidth={1.25}
+            />
+            <text
+              x={textX}
+              y={3.8}
+              textAnchor="start"
+              fontSize="11"
+              fontWeight="800"
+              fill={isDisconnected ? '#5c5246' : '#1e1915'}
+              textDecoration={isDisconnected ? 'line-through' : undefined}
+            >
+              {truncatedName}
+            </text>
+            {participant.is_bot && (
+              <g transform={`translate(${pillWidth / 2 - 22}, 0)`}>
+                <rect
+                  x={-16}
+                  y={-8}
+                  width={32}
+                  height={16}
+                  rx={8}
+                  fill="#ebe1cf"
+                  stroke="#1e1915"
+                  strokeWidth={1.2}
+                />
+                <text
+                  x={0}
+                  y={3}
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="900"
+                  fill="#1e1915"
+                >
+                  BOT
+                </text>
+              </g>
+            )}
+            {!participant.is_bot && isDisconnected && (
+              <text
+                x={pillWidth / 2 - 8}
+                y={3.5}
+                textAnchor="end"
+                fontSize="8.5"
+                fontWeight="800"
+                fill="#991b1b"
+              >
+                Desc.
+              </text>
             )}
           </g>
         );

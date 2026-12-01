@@ -5,6 +5,7 @@ import type {
   MovedTokenRecord,
   MoveIntent,
   NodeId,
+  ParticipantInfo,
   PlayerColor,
   TokenId,
   TokenSnapshot,
@@ -18,6 +19,7 @@ import {
 } from './diceAssets';
 import {
   BoardBaseLayer,
+  BoardParticipantBadgesLayer,
   BoardTokenItem,
   JailExitOverlayLayer,
   LastMoveCellsOverlay,
@@ -33,6 +35,7 @@ import { useBoardInteraction } from './useBoardInteraction';
 
 export interface BoardSvgProps {
   tokens: readonly TokenSnapshot[];
+  participants?: readonly ParticipantInfo[];
   localParticipantId: string | null;
   activeParticipantId: string | null;
   activeColor: PlayerColor | null;
@@ -81,6 +84,7 @@ function useBoardDiceState(
 
 export function BoardSvg({
   tokens,
+  participants,
   localParticipantId,
   activeParticipantId,
   activeColor,
@@ -238,6 +242,11 @@ export function BoardSvg({
             recommendedTargetIds={board.recommendedTargetIds}
             lastMoveFromIds={lastMoveFromIds}
             lastMoveToIds={lastMoveToIds}
+          />
+          <BoardParticipantBadgesLayer
+            participants={participants}
+            activeParticipantId={activeParticipantId}
+            localParticipantId={localParticipantId}
           />
           <LastMoveCellsOverlay
             fromIds={lastMoveFromIds}

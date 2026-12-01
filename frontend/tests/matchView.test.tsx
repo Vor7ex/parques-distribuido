@@ -1062,4 +1062,238 @@ describe('components/MatchView', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/puntajes iniciales/i)).not.toBeInTheDocument();
   });
+
+  it('shows 4 players on board, handles mid-match disconnect & bot events in collapsible log, and clears stale recommendations', () => {
+    const ctrl = createControlledTransport();
+    const { container } = render(<App transport={ctrl.transport} />);
+
+    act(() => {
+      ctrl.emit({
+        event: 'auth.authenticated',
+        delivery: 'unicast',
+        timestamp_ms: 100,
+        payload: { session_token: 'tok-1', user_id: 'u-1', username: 'ana' },
+      });
+      ctrl.emit({
+        event: 'room.state_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 105,
+        room_id: 'global',
+        payload: {
+          status: 'IN_PROGRESS',
+          locked: true,
+          host_user_id: 'u-1',
+          participants: [
+            { participant_id: 'u-1', display_name: 'ana', is_bot: false, color: 'RED', connection_status: 'CONNECTED' },
+            { participant_id: 'bot-2', display_name: 'Bot Amarillo', is_bot: true, color: 'YELLOW', connection_status: 'CONNECTED' },
+            { participant_id: 'u-3', display_name: 'carlos', is_bot: false, color: 'BLUE', connection_status: 'CONNECTED' },
+            { participant_id: 'u-4', display_name: 'sofia', is_bot: false, color: 'GREEN', connection_status: 'CONNECTED' },
+          ],
+        },
+      });
+      ctrl.emit({
+        event: 'match.started',
+        delivery: 'broadcast',
+        timestamp_ms: 110,
+        room_id: 'global',
+        payload: {
+          match_id: 'm-9',
+          started_at_ms: 110,
+          phase: 'INITIAL_ROLL',
+          turn_order: ['u-1', 'bot-2', 'u-3', 'u-4'],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'TRACK_00', steps_from_salida: 0 },
+            { participant_id: 'bot-2', token_id: 0, color: 'YELLOW', node_id: 'TRACK_17', steps_from_salida: 0 },
+            { participant_id: 'u-3', token_id: 0, color: 'BLUE', node_id: 'TRACK_36', steps_from_salida: 2 },
+            { participant_id: 'u-4', token_id: 0, color: 'GREEN', node_id: 'TRACK_51', steps_from_salida: 0 },
+          ],
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 120,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-1',
+          active_color: 'RED',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'INITIAL_WINNER',
+          notice_text: 'Turno inicial para ana.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 130,
+        room_id: 'global',
+        payload: {
+          participant_id: 'u-1',
+          is_bot: false,
+          dice: [3, 4],
+          is_pair: false,
+          consecutive_pairs: 0,
+          jail_attempts_left: 3,
+          has_legal_moves: true,
+          turn_phase: 'WAIT_ACTION',
+          notice_text: 'ana sacó 3-4.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.move_recommendation',
+        delivery: 'unicast',
+        timestamp_ms: 131,
+        room_id: 'global',
+        payload: {
+          recommendation_id: 'rec-temp',
+          dice: [3, 4],
+          action_kind: 'MOVE_SUM',
+          suggested_moves: [{ token_id: 0, from_node_id: 'TRACK_00', to_node_id: 'TRACK_07', steps: 7 }],
+          justification: 'Avanza a seguro.',
+        },
+      });
+    });
+
+    // Los 4 participantes aparecen directamente sobre el tablero
+    expect(container.querySelectorAll('[data-board-participant]')).toHaveLength(4);
+    expect(screen.getByRole('button', { name: /sugerir mejor jugada/i })).toBeInTheDocument();
+
+    // Pasa turno al Bot Amarillo: limpia recomendación y deshabilita dados del humano
+    act(() => {
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 150,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'bot-2',
+          active_color: 'YELLOW',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: null,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'NORMAL',
+          notice_text: 'Turno de Bot Amarillo.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.dice_rolled',
+        delivery: 'broadcast',
+        timestamp_ms: 160,
+        room_id: 'global',
+        payload: {
+          participant_id: 'bot-2',
+          is_bot: true,
+          dice: [5, 2],
+          is_pair: false,
+          consecutive_pairs: 0,
+          jail_attempts_left: 3,
+          has_legal_moves: true,
+          turn_phase: 'WAIT_ACTION',
+          notice_text: 'Bot Amarillo sacó 5-2.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.board_updated',
+        delivery: 'broadcast',
+        timestamp_ms: 170,
+        room_id: 'global',
+        payload: {
+          actor_participant_id: 'bot-2',
+          is_bot: true,
+          action_kind: 'MOVE_SUM',
+          moved_tokens: [
+            { participant_id: 'bot-2', token_id: 0, color: 'YELLOW', from_node_id: 'TRACK_17', to_node_id: 'TRACK_24', steps_from_salida: 7 },
+          ],
+          captures: [],
+          tokens_snapshot: [
+            { participant_id: 'u-1', token_id: 0, color: 'RED', node_id: 'TRACK_00', steps_from_salida: 0 },
+            { participant_id: 'bot-2', token_id: 0, color: 'YELLOW', node_id: 'TRACK_24', steps_from_salida: 7 },
+            { participant_id: 'u-3', token_id: 0, color: 'BLUE', node_id: 'TRACK_36', steps_from_salida: 2 },
+            { participant_id: 'u-4', token_id: 0, color: 'GREEN', node_id: 'TRACK_51', steps_from_salida: 0 },
+          ],
+          notice_text: 'Bot Amarillo movió ficha #1 a TRACK_24.',
+        },
+      });
+    });
+
+    expect(screen.queryByRole('button', { name: /sugerir mejor jugada/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /lanzar dados/i })).toBeDisabled();
+
+    // Desconexión fuera de turno de carlos y luego desconexión en turno activo
+    act(() => {
+      ctrl.emit({
+        event: 'match.player_disconnected',
+        delivery: 'broadcast',
+        timestamp_ms: 180,
+        room_id: 'global',
+        payload: {
+          disconnected_participant_id: 'u-3',
+          display_name: 'carlos',
+          removed_tokens: [{ token_id: 0, from_node_id: 'TRACK_36' }],
+          new_host_user_id: 'u-1',
+          remaining_active_count: 3,
+          notice_text: 'carlos se desconectó; sus fichas fueron retiradas.',
+        },
+      });
+    });
+
+    expect(container.querySelectorAll('[data-token-key^="u-3-"]')).toHaveLength(0);
+    expect(
+      container.querySelector('[data-board-participant="u-3"]'),
+    ).toHaveAttribute('data-connection-status', 'DISCONNECTED');
+
+    // Al expandir bitácora, aparece el aviso de desconexión y el movimiento del Bot ya sanitizado
+    fireEvent.click(
+      screen.getByRole('button', { name: /bitácora de partida/i }),
+    );
+    expect(
+      screen.getByText(/carlos se desconectó; sus fichas fueron retiradas/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/bot amarillo movió una ficha a un seguro\./i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/TRACK_24/i)).not.toBeInTheDocument();
+
+    // Cae el Bot con turno activo y pasa inmediatamente el turno a sofia
+    act(() => {
+      ctrl.emit({
+        event: 'match.player_disconnected',
+        delivery: 'broadcast',
+        timestamp_ms: 190,
+        room_id: 'global',
+        payload: {
+          disconnected_participant_id: 'bot-2',
+          display_name: 'Bot Amarillo',
+          removed_tokens: [{ token_id: 0, from_node_id: 'TRACK_24' }],
+          new_host_user_id: 'u-1',
+          remaining_active_count: 2,
+          notice_text: 'Bot Amarillo se desconectó; sus fichas fueron retiradas.',
+        },
+      });
+      ctrl.emit({
+        event: 'match.turn_changed',
+        delivery: 'broadcast',
+        timestamp_ms: 191,
+        room_id: 'global',
+        payload: {
+          active_participant_id: 'u-4',
+          active_color: 'GREEN',
+          turn_phase: 'WAIT_ROLL',
+          turn_deadline_ms: 60_000,
+          jail_attempts_left: 3,
+          consecutive_pairs: 0,
+          reason: 'DISCONNECT',
+          notice_text: 'Turno de sofia.',
+        },
+      });
+    });
+
+    expect(
+      container.querySelector('[data-board-participant="u-4"]'),
+    ).toHaveAttribute('data-active-turn', 'true');
+  });
 });

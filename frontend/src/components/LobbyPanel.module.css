@@ -193,6 +193,24 @@
   color: var(--text-secondary);
 }
 
+.rowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+.removeBotBtn {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.76rem;
+}
+
+.removeBotBtn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .swatchDot {
   width: 0.95rem;
   height: 0.95rem;
