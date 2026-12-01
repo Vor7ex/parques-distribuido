@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NoticeEntry } from '../state/gameReducer';
 import { formatFriendlyNotice } from './noticeFormatter';
 import styles from './TurnNoticesPanel.module.css';
@@ -20,19 +20,54 @@ function resolveNoticeTone(text: string): 'disconnect' | 'capture' | 'normal' {
 
 export function TurnNoticesPanel({ notices }: TurnNoticesPanelProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
 
-  const orderedNotices = [...notices].reverse();
-  const latestNotice = orderedNotices[0] ?? null;
+  // Los eventos se ordenan de abajo hacia arriba (más antiguos arriba, nuevos abajo)
+  const orderedNotices = [...notices];
+  const latestNotice = notices[notices.length - 1] ?? null;
   const latestText = latestNotice
     ? formatFriendlyNotice(latestNotice.text)
     : null;
   const latestTone = latestText ? resolveNoticeTone(latestText) : 'normal';
 
+  useEffect(() => {
+    if (isOpen && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [isOpen, notices.length]);
+
   return (
     <section
-      className={`tactile-card ${styles.panel}`}
+      className={`tactile-card ${styles.panel} ${isOpen ? styles.panelOpen : ''}`}
       aria-label="Bitácora de partida"
     >
+      {isOpen &&
+        (orderedNotices.length === 0 ? (
+          <p className={styles.empty}>Sin eventos registrados todavía.</p>
+        ) : (
+          <ul
+            ref={listRef}
+            className={styles.list}
+            aria-label="Eventos recientes de la partida"
+          >
+            {orderedNotices.map((entry) => {
+              const friendly = formatFriendlyNotice(entry.text);
+              const tone = resolveNoticeTone(friendly);
+              const itemClass =
+                tone === 'disconnect'
+                  ? `${styles.item} ${styles.itemDisconnect}`
+                  : tone === 'capture'
+                    ? `${styles.item} ${styles.itemCapture}`
+                    : styles.item;
+              return (
+                <li key={entry.id} className={itemClass}>
+                  {friendly}
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+
       <button
         type="button"
         aria-expanded={isOpen}
@@ -67,36 +102,10 @@ export function TurnNoticesPanel({ notices }: TurnNoticesPanelProps) {
             aria-hidden="true"
             className={`${styles.chevronIcon} ${isOpen ? styles.chevronOpen : ''}`}
           >
-            <polyline points="6 9 12 15 18 9" />
+            <polyline points="18 15 12 9 6 15" />
           </svg>
         </span>
       </button>
-
-      {isOpen &&
-        (orderedNotices.length === 0 ? (
-          <p className={styles.empty}>Sin eventos registrados todavía.</p>
-        ) : (
-          <ul
-            className={styles.list}
-            aria-label="Eventos recientes de la partida"
-          >
-            {orderedNotices.map((entry) => {
-              const friendly = formatFriendlyNotice(entry.text);
-              const tone = resolveNoticeTone(friendly);
-              const itemClass =
-                tone === 'disconnect'
-                  ? `${styles.item} ${styles.itemDisconnect}`
-                  : tone === 'capture'
-                    ? `${styles.item} ${styles.itemCapture}`
-                    : styles.item;
-              return (
-                <li key={entry.id} className={itemClass}>
-                  {friendly}
-                </li>
-              );
-            })}
-          </ul>
-        ))}
     </section>
   );
 }

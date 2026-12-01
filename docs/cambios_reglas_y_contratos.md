@@ -14,6 +14,8 @@
 | **3** | **Salida de Cárcel con 1 Ficha vs. 2+ Fichas** | Al pulsar la cárcel con 1 ficha se disparaba `EXIT_ALL`, terminando la fase de movimiento sin usar el segundo dado. | Con 1 ficha en cárcel y fichas en juego, salir de cárcel consume 1 dado y **deja disponible el segundo dado para mover cualquier otra ficha en el tablero** (`EXIT_ONE_AND_MOVE`). Con 2+ fichas, salir consume ambos dados (`EXIT_ALL`) y concluye el movimiento. |
 | **4** | **3 Pares Consecutivos y Coronación** | Coronar una ficha pasaba el turno al siguiente jugador (`reason = "NORMAL"`). | **No pasa el turno**: al coronar por 3 pares, el jugador conserva el turno (`reason = "PAIRS_RETAIN"`), el contador de pares se reinicia a 0 y sigue lanzando. Si logra 6, 9 o 12 pares seguidos, puede seguir coronando fichas. |
 | **5** | **Interfaz del Tablero (UX)** | Píldora flotante `"Primer dado (+X) aplicado..."` sobre el borde inferior del SVG tapando casillas. | Se elimina la píldora flotante del tablero para no tapar casillas. El botón "Deshacer movimiento" se ubica en el panel lateral de controles y atajo con `Escape`. |
+| **6** | **Obligación de ambos dados y Exceso a META** | Se permitía seleccionar y mover un solo dado voluntariamente aunque la suma fuera legal. | **Forzado a mover ambos dados** si es legalmente posible (`MOVE_SUM` o `MOVE_SPLIT`). **Excepción**: Si la suma se pasa de `META`, se autoriza usar un solo dado que entre o se acerque sin pasarse (`MOVE_SINGLE`), perdiéndose el otro dado. |
+| **7** | **Tirada de 1 solo dado en Recta Final (Schema Change)** | El esquema exigía estrictamente 2 dados (`minItems: 2, maxItems: 2`). | **Modificación en esquema JSON**: `"minItems": 1, "maxItems": 2` en `dice` de `match.dice_rolled` y `match.move_recommendation`. Aplica cuando quedan 3 fichas en `META` y la última está a $\le 6$ casillas de coronar. |
 
 ---
 
@@ -58,6 +60,33 @@
   - Por haber sacado pares, el jugador conserva el turno (`reason = 'PAIRS_RETAIN'`, `turn_phase = 'WAIT_ROLL'`).
   - El contador de pares consecutivos se reinicia a cero (`consecutive_pairs = 0`).
   - El jugador lanza nuevamente los dados. Si vuelve a sacar pares consecutivamente (completando 6, 9 o 12 pares seguidos en la misma racha), el sistema vuelve a activar `WAIT_CROWN_CHOICE`, permitiéndole coronar fichas adicionales al cielo y seguir jugando.
+
+### 2.5. Obligación de Usar Ambos Dados y Excepción de Exceso a META
+- **Regla general de forzado**:
+  - En el Parqués colombiano no es legal "desperdiciar" un dado voluntariamente por conveniencia táctica (ej. para no salir de un seguro).
+  - Si el jugador tiene una sola ficha en juego y la suma `d1 + d2` es legal sin sobrepasar `META`, **está forzado a mover ambos dados** (`MOVE_SUM`).
+  - Si el jugador tiene varias fichas y puede mover ambas fichas con cada dado, está forzado a usar ambos dados (`MOVE_SPLIT` o `MOVE_SUM`).
+- **Excepción 1: Exceso al entrar a META**:
+  - Si una ficha está cerca de meta y la suma `d1 + d2` sobrepasa la meta (`steps + d1 + d2 > 71`), no está obligada a mover ambos dados.
+  - Se permite utilizar el valor de un solo dado (`d1` o `d2`) si este permite entrar exactamente a `META` o acercarse sin pasarse (`MOVE_SINGLE`), perdiéndose el valor del segundo dado.
+  - Si ambos dados por separado se pasan de meta y no hay otra ficha para mover en el tablero, el jugador pierde el turno (`NO_LEGAL_MOVES`).
+- **Excepción 2: Pares con 3 fichas en cárcel y 1 en tablero**:
+  - Si se obtienen pares, la prioridad/opción principal es sacar fichas de la cárcel (`JAIL_EXIT_ALL`). Solo si no se sacan pares, la única ficha en el tablero está obligada a mover ambos dados con la suma.
+
+### 2.6. Tirada de Un Solo Dado en la Recta Final con la Última Ficha
+- **Condición estricta**:
+  - Aplica **únicamente** cuando se cumplen simultáneamente dos condiciones:
+    1. Queda exactamente **1 sola ficha en juego** (las otras 3 fichas ya están coronadas en `META`, `tokens_in_meta == 3`).
+    2. Esa última ficha se encuentra en la **recta final a 6 o menos casillas de coronar** (`71 - steps_from_salida <= 6`, es decir `steps_from_salida >= 65`, correspondiente a las casillas `HOME_<color>_1` hasta `HOME_<color>_6`).
+- **Fundamentación matemática y equilibrio de juego**:
+  - Si se obligara a usar la suma de dos dados sin excepción, sería matemáticamente imposible coronar cuando la ficha está a 1 casilla de meta (la suma mínima de 2 dados es 2).
+  - Si se lanzaran 2 dados permitiendo descartar el sobrante, la probabilidad de sacar el número exacto subiría a $11/36 \approx 30.6\%$, otorgando una ventaja desmedida frente al juego limpio.
+  - Lanzar **un solo dado** (`dice: [d]`) resuelve el problema de forma impecable: la probabilidad de coronar es exactamente $1/6 \approx 16.7\%$, evitando el bloqueo y manteniendo la emoción de la partida.
+- **Comportamiento**:
+  - El servidor genera 1 solo dado `d in [1..6]`.
+  - Si `steps + d == 71`: entra exactamente a `META` y el participante gana la partida (`FOUR_TOKENS_META`).
+  - Si `steps + d < 71`: avanza $d$ casillas hacia la meta.
+  - Si `steps + d > 71`: se pasa de la meta, no puede mover y pasa el turno (`NO_LEGAL_MOVES`). No existen pares al tirar un solo dado (`is_pair = false`).
 
 ---
 
@@ -150,6 +179,60 @@
 }
 ```
 
+### 3.4. Modificación al Esquema JSON (`events.schema.json`): Array `dice` de 1 a 2 elementos
+- **Cambio crítico en esquema**:
+  - En `contracts/events.schema.json`, el atributo `dice` en `match.dice_rolled` y `match.move_recommendation` se actualizó de:
+    `"minItems": 2, "maxItems": 2`
+    a:
+    `"minItems": 1, "maxItems": 2`
+  - Esto permite la transmisión formal de tiradas de un solo dado `[d]` cuando la última ficha está en la recta final ($\le 6$ casillas de meta).
+  - Nota: `match.initial_roll_result` se mantiene en exactamente 2 dados (`minItems: 2, maxItems: 2`) ya que la tirada inicial siempre se realiza con 2 dados.
+
+**Ejemplo de payload con 1 solo dado (`match.dice_rolled`)**:
+```json
+{
+  "event": "match.dice_rolled",
+  "delivery": "broadcast",
+  "timestamp_ms": 1795980008000,
+  "room_id": "global",
+  "payload": {
+    "participant_id": "u-1",
+    "is_bot": false,
+    "dice": [4],
+    "is_pair": false,
+    "consecutive_pairs": 0,
+    "jail_attempts_left": 3,
+    "has_legal_moves": true,
+    "turn_phase": "WAIT_ACTION",
+    "notice_text": "¡Sacaste el número exacto para coronar en la meta!"
+  }
+}
+```
+
+**Ejemplo de recomendación con 1 solo dado (`match.move_recommendation`)**:
+```json
+{
+  "event": "match.move_recommendation",
+  "delivery": "unicast",
+  "timestamp_ms": 1795980008010,
+  "room_id": "global",
+  "payload": {
+    "recommendation_id": "rec-single-1",
+    "dice": [4],
+    "action_kind": "MOVE_SINGLE",
+    "suggested_moves": [
+      {
+        "token_id": 3,
+        "from_node_id": "HOME_RED_3",
+        "to_node_id": "META",
+        "steps": 4
+      }
+    ],
+    "justification": "Lleva tu última ficha directamente a la meta para ganar la partida."
+  }
+}
+```
+
 ---
 
 ## 4. Guía de Implementación para el Backend (Python)
@@ -161,14 +244,26 @@ Cuando se implemente el motor de reglas en `backend/src/domain/rules_engine.py` 
      - Si `is_jail_exit == True` y `target_node == SALIDA_NODE[mover_color]`: capturar a **todas** las fichas rivales presentes en dicha casilla y enviarlas a sus respectivas cárceles.
      - Si `is_jail_exit == False`: Si `target_node in SAFE_NODES` (incluyendo cualquier casilla de salida), retornar lista vacía de capturas (`[]`).
      - Si `target_node` es una casilla ordinaria: capturar todas las fichas rivales presentes.
+   - `validate_moves(participant, pending_dice, moves)`:
+     - Si `len(pending_dice) == 1`: validar que `len(moves) == 1`, que corresponda a la última ficha en juego en recta final y que avance exactamente `pending_dice[0]` pasos.
+     - Si `len(pending_dice) == 2`:
+       - Si `len(moves) == 2`: validar división legal (`MOVE_SPLIT`) con dos fichas distintas en juego.
+       - Si `len(moves) == 1`:
+         - Verificar si la suma `d1 + d2` es legal sin pasarse de `META`. Si es legal y no hay otra ficha para mover, **rechazar jugadas de un solo dado con `ILLEGAL_MOVE`**: el jugador está obligado a mover la suma.
+         - Solo aceptar `MOVE_SINGLE` con un solo dado si la suma `d1 + d2` sobrepasa la meta (`Exceso al entrar a META`) y ninguna otra ficha puede absorber el segundo dado.
 2. **En `turn_manager.py` / `match_service.py`**:
+   - Al procesar `match.roll_dice`:
+     - Calcular `in_meta = sum(t.is_finished for t in participant.tokens)`.
+     - Si `in_meta == 3` y la ficha restante está a $\le 6$ pasos de `META` (`steps_from_salida >= 65`):
+       - Generar **1 solo dado** `dice = [random_die()]`.
+       - Establecer `is_pair = False`.
+       - Evaluar si `steps + dice[0] <= 71`. Si se pasa, `has_legal_moves = False` y avanzar turno (`NO_LEGAL_MOVES`).
+     - Si no: generar 2 dados `dice = [random_die(), random_die()]`.
+     - Calcular `all_in_jail = in_jail > 0 and on_board == 0`. Si `all_in_jail`, gestionar hasta 3 intentos con `jail_attempts_left`.
    - Al procesar `match.crown_token`:
      - Colocar ficha en `META` (`steps_from_salida = 71`).
      - Si todas las 4 fichas están en `META`: declarar victoria (`FOUR_TOKENS_META`).
      - Si no: `room.consecutive_pairs = 0`, reiniciar timer de 60s y emitir `match.turn_changed` con `reason = "PAIRS_RETAIN"` y `turn_phase = "WAIT_ROLL"`.
-   - Al procesar `match.roll_dice`:
-     - Calcular `all_in_jail = in_jail > 0 and on_board == 0`.
-     - Si `all_in_jail`: conceder hasta 3 intentos gestionando `jail_attempts_left`.
    - Al procesar `match.jail_choice`:
      - Si `choice == "EXIT_ALL"`: sacar fichas a Salida, ejecutar `apply_captures(..., is_jail_exit=True)` y conservar turno (`PAIRS_RETAIN`).
      - Si `choice == "EXIT_ONE_AND_MOVE"`: sacar 1 ficha a Salida ejecutando `apply_captures(..., is_jail_exit=True)`, mover la otra ficha ejecutando `apply_captures(..., is_jail_exit=False)` y conservar turno (`PAIRS_RETAIN`).

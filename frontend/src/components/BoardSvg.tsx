@@ -17,9 +17,9 @@ import {
   rollingDiceSprite,
   whiteDiceSprite,
 } from './diceAssets';
+import { ParquesTokenIcon } from './ParquesTokenIcon';
 import {
   BoardBaseLayer,
-  BoardParticipantBadgesLayer,
   BoardTokenItem,
   JailExitOverlayLayer,
   LastMoveCellsOverlay,
@@ -40,11 +40,11 @@ export interface BoardSvgProps {
   activeParticipantId: string | null;
   activeColor: PlayerColor | null;
   turnPhase: TurnPhase | null;
-  pendingDice: readonly [DieValue, DieValue] | null;
+  pendingDice: readonly DieValue[] | null;
   recommendedMoves?: readonly MoveIntent[];
   lastMovedTokens?: readonly MovedTokenRecord[];
   jailSingleMoveDie?: DieValue | null;
-  diceOverlay?: readonly [DieValue, DieValue] | null;
+  diceOverlay?: readonly DieValue[] | null;
   diceOverlayColor?: PlayerColor | null;
   isDiceRolling?: boolean;
   onMoveTokens: (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => void;
@@ -53,6 +53,93 @@ export interface BoardSvgProps {
   onCrownToken?: (tokenId: TokenId) => void;
   onStagedMoveChange?: (isStaged: boolean) => void;
   resetStagedRef?: React.MutableRefObject<(() => void) | null>;
+}
+
+const COLOR_ORDER_LABELS: Record<PlayerColor, string> = {
+  RED: 'Rojo',
+  YELLOW: 'Amarillo',
+  BLUE: 'Azul',
+  GREEN: 'Verde',
+};
+
+function ExternalPlayerBadge({
+  participant,
+  fallbackColor,
+  activeParticipantId,
+  localParticipantId,
+  align = 'left',
+}: {
+  participant?: ParticipantInfo;
+  fallbackColor: PlayerColor;
+  activeParticipantId: string | null;
+  localParticipantId: string | null;
+  align?: 'left' | 'right';
+}) {
+  if (!participant) {
+    return <div className={styles.badgeSpacer} aria-hidden="true" />;
+  }
+
+  const color = participant.color ?? fallbackColor;
+  const isActive = participant.participant_id === activeParticipantId;
+  const isLocal = participant.participant_id === localParticipantId;
+  const isDisconnected = participant.connection_status === 'DISCONNECTED';
+
+  const maxLen = 14;
+  const rawName = participant.display_name.trim() || COLOR_ORDER_LABELS[color];
+  const cleanName =
+    rawName.replace(/\s*\([Tt]ú\)\s*/g, '').trim() || COLOR_ORDER_LABELS[color];
+  const truncatedName =
+    cleanName.length > maxLen ? `${cleanName.slice(0, maxLen - 1)}…` : cleanName;
+
+  const titleParts = [cleanName, COLOR_ORDER_LABELS[color]];
+  if (participant.is_bot) titleParts.push('Bot');
+  if (isLocal) titleParts.push('Tú');
+  if (isActive) titleParts.push('Turno actual');
+  if (isDisconnected) titleParts.push('Desconectado');
+
+  const isRtl = align === 'right';
+
+  return (
+    <div
+      className={`${styles.playerBadge} ${
+        isRtl ? styles.playerBadgeRight : ''
+      } ${
+        isActive ? styles.playerBadgeActive : ''
+      } ${isDisconnected ? styles.playerBadgeOffline : ''}`}
+      data-board-participant={participant.participant_id}
+      data-participant-color={color}
+      data-active-turn={isActive ? 'true' : undefined}
+      data-connection-status={participant.connection_status}
+      title={titleParts.join(' · ')}
+    >
+      <ParquesTokenIcon
+        color={color}
+        size={28}
+        ariaLabel={`Ficha ${COLOR_ORDER_LABELS[color]}`}
+      />
+      <div className={styles.badgeBody}>
+        <span
+          className={`${styles.badgeName} ${
+            isDisconnected ? styles.badgeNameOffline : ''
+          }`}
+        >
+          {truncatedName}
+        </span>
+        <div className={styles.badgeTags}>
+          {isLocal && <span className={`${styles.tag} ${styles.tagSelf}`}>Tú</span>}
+          {isActive && (
+            <span className={`${styles.tag} ${styles.tagActive}`}>Turno</span>
+          )}
+          {participant.is_bot && (
+            <span className={`${styles.tag} ${styles.tagBot}`}>BOT</span>
+          )}
+          {isDisconnected && (
+            <span className={`${styles.tag} ${styles.tagOffline}`}>Desc.</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function useBoardDiceState(
@@ -221,7 +308,9 @@ export function BoardSvg({
     tokens.some(
       (t) => t.participant_id === localParticipantId && t.steps_from_salida < 0,
     );
-  const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
+  const isPair = Boolean(
+    pendingDice && pendingDice.length === 2 && pendingDice[0] === pendingDice[1],
+  );
   const isJailExitStaged =
     board.stagedMove?.fromNodeId.startsWith('JAIL_') ?? false;
   const jailExitNodeId: NodeId | null =
@@ -236,113 +325,188 @@ export function BoardSvg({
       ? (`JAIL_${activeColor}` as NodeId)
       : null;
 
+  const participantsByColor = (participants ?? []).reduce<
+    Partial<Record<PlayerColor, ParticipantInfo>>
+  >((acc, p) => {
+    if (p.color) {
+      acc[p.color] = p;
+    }
+    return acc;
+  }, {});
+
+  const activeTokensForPlayer = tokens.filter(
+    (t) => t.participant_id === activeParticipantId,
+  );
+  const inMetaCountForPlayer = activeTokensForPlayer.filter(
+    (t) => t.node_id === 'META',
+  ).length;
+  const onBoardTokensForPlayer = activeTokensForPlayer.filter(
+    (t) => t.steps_from_salida >= 0 && t.node_id !== 'META',
+  );
+  const isSingleDieRoll =
+    (diceOverlay !== null &&
+      diceOverlay !== undefined &&
+      diceOverlay.length === 1) ||
+    (inMetaCountForPlayer === 3 &&
+      onBoardTokensForPlayer.length === 1 &&
+      71 - onBoardTokensForPlayer[0].steps_from_salida <= 6);
+
+  const diceToDisplay: readonly DieValue[] =
+    diceOverlay && diceOverlay.length > 0
+      ? diceOverlay
+      : isSingleDieRoll
+        ? [1]
+        : [1, 1];
+
   return (
     <div className={styles.wrapper}>
-      <div className={styles.boardFrame}>
-        <svg
-          className={styles.boardSvg}
-          viewBox={`0 0 ${BOARD_VIEWBOX_SIZE} ${BOARD_VIEWBOX_SIZE}`}
-          preserveAspectRatio="xMidYMid meet"
-          role="img"
-          aria-label="Tablero de Parqués Distribuido"
-          onPointerMove={board.handleSvgPointerMove}
-          onPointerUp={board.handleSvgPointerUp}
-          onPointerCancel={board.cancelDrag}
-          onClick={board.clearSelection}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              board.resetInteraction();
-            }
-          }}
-        >
-          <BoardBaseLayer
-            recommendedTargetIds={board.recommendedTargetIds}
-            lastMoveFromIds={lastMoveFromIds}
-            lastMoveToIds={lastMoveToIds}
-          />
-          <BoardParticipantBadgesLayer
-            participants={participants}
+      <div className={styles.boardArea}>
+        <div className={styles.sideColumnLeft}>
+          <ExternalPlayerBadge
+            participant={participantsByColor.BLUE}
+            fallbackColor="BLUE"
             activeParticipantId={activeParticipantId}
             localParticipantId={localParticipantId}
+            align="right"
           />
-          <LastMoveCellsOverlay
-            fromIds={lastMoveFromIds}
-            toIds={lastMoveToIds}
+          <ExternalPlayerBadge
+            participant={participantsByColor.GREEN}
+            fallbackColor="GREEN"
+            activeParticipantId={activeParticipantId}
+            localParticipantId={localParticipantId}
+            align="right"
           />
-          <RecommendedCellsOverlay
-            recommendedIds={board.recommendedTargetIds}
-          />
-          <g>{orderedPassiveTokens.map(renderEntry)}</g>
-          <g>{orderedActiveTokens.map(renderEntry)}</g>
-          <JailExitOverlayLayer
-            jailNodeId={jailExitNodeId}
-            onJailExitAll={board.handleJailTargetClick}
-          />
-          <TargetsOverlayLayer
-            targets={board.activeTargets}
-            hoveredTargetNodeId={board.dragState?.hoveredTarget?.nodeId ?? null}
-            onSelectTarget={(target) => {
-              if (
-                board.activeTargetTokenId === null ||
-                localParticipantId === null
-              ) {
-                return;
-              }
-              const token = board.tokensByKey.get(
-                `${localParticipantId}-${board.activeTargetTokenId}`,
-              );
-              if (token) {
-                board.commitMoveToTarget(token, target);
+        </div>
+
+        <div className={styles.boardFrame}>
+          <svg
+            className={styles.boardSvg}
+            viewBox={`0 0 ${BOARD_VIEWBOX_SIZE} ${BOARD_VIEWBOX_SIZE}`}
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label="Tablero de Parqués Distribuido"
+            onPointerMove={board.handleSvgPointerMove}
+            onPointerUp={board.handleSvgPointerUp}
+            onPointerCancel={board.cancelDrag}
+            onClick={board.clearSelection}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                board.resetInteraction();
               }
             }}
-          />
-          {board.dragState?.moved && board.draggedEntry && (
-            <g
-              pointerEvents="none"
-              transform={`translate(${board.dragState.currentPoint.x}, ${board.dragState.currentPoint.y})`}
-            >
-              <TokenPieceVisual
-                token={board.draggedEntry.token}
-                radius={board.draggedEntry.radius}
-                isSelected={
-                  board.selectedTokenId === board.draggedEntry.token.token_id
+          >
+            <BoardBaseLayer
+              recommendedTargetIds={board.recommendedTargetIds}
+              lastMoveFromIds={lastMoveFromIds}
+              lastMoveToIds={lastMoveToIds}
+            />
+            <LastMoveCellsOverlay
+              fromIds={lastMoveFromIds}
+              toIds={lastMoveToIds}
+            />
+            <RecommendedCellsOverlay
+              recommendedIds={board.recommendedTargetIds}
+            />
+            <g>{orderedPassiveTokens.map(renderEntry)}</g>
+            <g>{orderedActiveTokens.map(renderEntry)}</g>
+            <JailExitOverlayLayer
+              jailNodeId={jailExitNodeId}
+              onJailExitAll={board.handleJailTargetClick}
+            />
+            <TargetsOverlayLayer
+              targets={board.activeTargets}
+              hoveredTargetNodeId={board.dragState?.hoveredTarget?.nodeId ?? null}
+              onSelectTarget={(target) => {
+                if (
+                  board.activeTargetTokenId === null ||
+                  localParticipantId === null
+                ) {
+                  return;
                 }
-                isRecommended={
-                  board.isLocalTurn &&
-                  board.recommendedTokenIds.has(
-                    board.draggedEntry.token.token_id,
-                  )
+                const token = board.tokensByKey.get(
+                  `${localParticipantId}-${board.activeTargetTokenId}`,
+                );
+                if (token) {
+                  board.commitMoveToTarget(token, target);
                 }
-                isStaged={
-                  board.stagedMove?.tokenId ===
-                  board.draggedEntry.token.token_id
-                }
-                isDragging
-              />
-            </g>
-          )}
-        </svg>
-        {(diceOverlay || isDiceRolling) && !diceDismissed && (
-          <div className={styles.boardDiceOverlay} aria-hidden="true">
-            {[diceOverlay?.[0] ?? 1, diceOverlay?.[1] ?? 1].map((val, idx) => {
-              const pos = dicePositions[idx];
-              return (
-                <span
-                  key={idx}
-                  className={`${styles.boardDie} ${idx === 0 ? styles.boardDieLeft : styles.boardDieRight} ${isDiceRolling ? styles.boardDieRolling : ''}`}
-                  style={{
-                    left: `${(pos.x / BOARD_VIEWBOX_SIZE) * 100}%`,
-                    top: `${(pos.y / BOARD_VIEWBOX_SIZE) * 100}%`,
-                    backgroundImage: `url(${isDiceRolling ? rollingDiceSprite : whiteDiceSprite})`,
-                    backgroundPosition: isDiceRolling
-                      ? undefined
-                      : `${(val - 1) * 20}% 0%`,
-                  }}
+              }}
+            />
+            {board.dragState?.moved && board.draggedEntry && (
+              <g
+                pointerEvents="none"
+                transform={`translate(${board.dragState.currentPoint.x}, ${board.dragState.currentPoint.y})`}
+              >
+                <TokenPieceVisual
+                  token={board.draggedEntry.token}
+                  radius={board.draggedEntry.radius}
+                  isSelected={
+                    board.selectedTokenId === board.draggedEntry.token.token_id
+                  }
+                  isRecommended={
+                    board.isLocalTurn &&
+                    board.recommendedTokenIds.has(
+                      board.draggedEntry.token.token_id,
+                    )
+                  }
+                  isStaged={
+                    board.stagedMove?.tokenId ===
+                    board.draggedEntry.token.token_id
+                  }
+                  isDragging
                 />
-              );
-            })}
-          </div>
-        )}
+              </g>
+            )}
+          </svg>
+          {(diceOverlay || isDiceRolling) && !diceDismissed && (
+            <div className={styles.boardDiceOverlay} aria-hidden="true">
+              {diceToDisplay.map((val, idx) => {
+                const pos = isSingleDieRoll
+                  ? {
+                      x: (dicePositions[0].x + dicePositions[1].x) / 2,
+                      y: (dicePositions[0].y + dicePositions[1].y) / 2,
+                    }
+                  : dicePositions[idx] ?? { x: 400, y: 400 };
+                return (
+                  <span
+                    key={idx}
+                    className={`${styles.boardDie} ${
+                      isSingleDieRoll
+                        ? ''
+                        : idx === 0
+                          ? styles.boardDieLeft
+                          : styles.boardDieRight
+                    } ${isDiceRolling ? styles.boardDieRolling : ''}`}
+                    style={{
+                      left: `${(pos.x / BOARD_VIEWBOX_SIZE) * 100}%`,
+                      top: `${(pos.y / BOARD_VIEWBOX_SIZE) * 100}%`,
+                      backgroundImage: `url(${isDiceRolling ? rollingDiceSprite : whiteDiceSprite})`,
+                      backgroundPosition: isDiceRolling
+                        ? undefined
+                        : `${(val - 1) * 20}% 0%`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className={styles.sideColumnRight}>
+          <ExternalPlayerBadge
+            participant={participantsByColor.YELLOW}
+            fallbackColor="YELLOW"
+            activeParticipantId={activeParticipantId}
+            localParticipantId={localParticipantId}
+            align="left"
+          />
+          <ExternalPlayerBadge
+            participant={participantsByColor.RED}
+            fallbackColor="RED"
+            activeParticipantId={activeParticipantId}
+            localParticipantId={localParticipantId}
+            align="left"
+          />
+        </div>
       </div>
     </div>
   );

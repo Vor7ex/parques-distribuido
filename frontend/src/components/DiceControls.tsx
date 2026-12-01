@@ -26,7 +26,7 @@ export interface DiceControlsProps {
   turnPhase: TurnPhase | null;
   turnDeadlineMs: number | null;
   clockOffsetMs: number;
-  pendingDice: readonly [DieValue, DieValue] | null;
+  pendingDice: readonly DieValue[] | null;
   consecutivePairs: number;
   jailAttemptsLeft: number;
   pendingInitialIds: readonly string[];
@@ -77,7 +77,9 @@ function summarizeRecommendation(
   if (target === 'META') {
     return 'Lleva la ficha marcada hasta la meta.';
   }
-  const steps = moves[0]?.steps ?? (actionKind === 'MOVE_SUM' ? dice[0] + dice[1] : dice[0]);
+  const steps =
+    moves[0]?.steps ??
+    (actionKind === 'MOVE_SUM' ? dice[0] + (dice[1] ?? 0) : dice[0]);
   return `Mueve la ficha marcada ${steps} casillas hacia adelante.`;
 }
 
@@ -200,7 +202,7 @@ function resolveDiceControlFlags(
   localParticipantId: string | null,
   activeParticipantId: string | null,
   turnPhase: TurnPhase | null,
-  pendingDice: readonly [DieValue, DieValue] | null,
+  pendingDice: readonly DieValue[] | null,
   localTokens: readonly TokenSnapshot[],
   turnDeadlineMs: number | null,
   nowMs: number,
@@ -212,7 +214,9 @@ function resolveDiceControlFlags(
   const onBoardCount = localTokens.filter(
     (t) => t.steps_from_salida >= 0 && t.node_id !== 'META',
   ).length;
-  const isPair = pendingDice !== null && pendingDice[0] === pendingDice[1];
+  const isPair = Boolean(
+    pendingDice && pendingDice.length === 2 && pendingDice[0] === pendingDice[1],
+  );
   const canExitAll =
     isLocalTurn &&
     turnPhase === 'WAIT_ACTION' &&
@@ -347,8 +351,9 @@ export function DiceControls({
 
         {pendingDice && (
           <div className={styles.diceStage} aria-label="Dados actuales">
-            <SpriteDie value={pendingDice[0]} rolling={isRolling} />
-            <SpriteDie value={pendingDice[1]} rolling={isRolling} />
+            {pendingDice.map((val, idx) => (
+              <SpriteDie key={idx} value={val} rolling={isRolling} />
+            ))}
           </div>
         )}
         {canExitAll && inJailCount === 4 && (

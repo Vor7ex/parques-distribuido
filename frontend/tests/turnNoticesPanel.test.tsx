@@ -48,9 +48,9 @@ describe('components/TurnNoticesPanel & formatFriendlyNotice', () => {
 
     const items = screen.getAllByRole('listitem');
     expect(items.map((el) => el.textContent)).toEqual([
-      'carlos se desconectó; sus fichas fueron retiradas.',
-      'ana movió una ficha en el tablero.',
       'Turno inicial para ana.',
+      'ana movió una ficha en el tablero.',
+      'carlos se desconectó; sus fichas fueron retiradas.',
     ]);
     expect(screen.queryByText(/TRACK_09|#1/i)).not.toBeInTheDocument();
 

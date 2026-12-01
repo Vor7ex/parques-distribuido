@@ -6,14 +6,18 @@
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) var(--sidebar-width, 340px);
   gap: 1.5rem;
-  align-items: start;
+  align-items: stretch;
 }
 
 .sidebar {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 0.9rem;
+  width: var(--sidebar-width, 340px);
+  height: 100%;
 }
 
 .victoryOverlay {

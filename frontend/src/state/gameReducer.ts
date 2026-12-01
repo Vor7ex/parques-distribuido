@@ -42,7 +42,7 @@ export interface LastDiceRollState {
   seq: number;
   participantId: string;
   color: PlayerColor | null;
-  dice: [DieValue, DieValue];
+  dice: [DieValue, DieValue] | [DieValue];
   noticeText: string;
 }
 
@@ -64,7 +64,7 @@ export interface MatchViewState {
   turnDeadlineMs: number | null;
   jailAttemptsLeft: number;
   consecutivePairs: number;
-  pendingDice: [DieValue, DieValue] | null;
+  pendingDice: [DieValue, DieValue] | [DieValue] | null;
   lastDiceRoll: LastDiceRollState | null;
   lastMovedTokens: MovedTokenRecord[];
   initialRolls: Record<string, InitialRollRecord>;
@@ -146,7 +146,7 @@ export const initialGameState: GameState = {
 function buildLastDiceRoll(
   state: GameState,
   participantId: string,
-  dice: [DieValue, DieValue],
+  dice: [DieValue, DieValue] | [DieValue],
   noticeText: string,
 ): LastDiceRollState {
   const roller = state.room.participants.find(

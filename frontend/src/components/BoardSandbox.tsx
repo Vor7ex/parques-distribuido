@@ -38,7 +38,7 @@ const SANDBOX_PLAYERS_SPEC: ReadonlyArray<{
   displayName: string;
   color: PlayerColor;
 }> = [
-  { username: 'ana', displayName: 'Ana (Tú)', color: 'RED' },
+  { username: 'ana', displayName: 'Ana', color: 'RED' },
   { username: 'luis', displayName: 'Luis', color: 'YELLOW' },
   { username: 'sofia', displayName: 'Sofía', color: 'BLUE' },
   { username: 'mateo', displayName: 'Mateo', color: 'GREEN' },
@@ -256,7 +256,7 @@ function applyPostInitialSetup(
   } else if (mode === 'CAPTURE') {
     rollQueue.push([4, 5]);
   } else if (mode === 'HOME_META') {
-    rollQueue.push([3, 1]);
+    rollQueue.push([4, 4]);
   }
 }
 

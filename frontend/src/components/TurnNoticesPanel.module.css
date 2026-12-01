@@ -1,7 +1,9 @@
 .panel {
   padding: 0.65rem 0.9rem;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.5rem;
+  margin-top: auto;
 }
 
 .toggleBtn {
@@ -93,11 +95,13 @@
 .list {
   list-style: none;
   margin: 0;
-  padding: 0.35rem 0 0;
-  border-top: 1.5px solid var(--border-subtle);
-  max-height: 155px;
+  padding: 0 0 0.45rem;
+  border-bottom: 1.5px solid var(--border-subtle);
+  border-top: none;
+  max-height: 220px;
   overflow-y: auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.35rem;
 }
 

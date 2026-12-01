@@ -79,6 +79,9 @@ function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
       }
       recommendedMoves={overrides.recommendedMoves}
       jailSingleMoveDie={overrides.jailSingleMoveDie}
+      diceOverlay={overrides.diceOverlay}
+      diceOverlayColor={overrides.diceOverlayColor}
+      isDiceRolling={overrides.isDiceRolling}
       onMoveTokens={onMoveTokens}
       onJailExitAll={onJailExitAll}
       onJailSingleMove={onJailSingleMove}
@@ -210,7 +213,8 @@ describe('components/BoardSvg (T035)', () => {
     const validTargets = Array.from(
       sumCase.container.querySelectorAll('[data-valid-target="true"]'),
     ).map((el) => el.getAttribute('data-node-id'));
-    expect(validTargets.sort()).toEqual(['TRACK_03', 'TRACK_05', 'TRACK_08']);
+    // Al haber una sola ficha en juego y ser legal la suma 3+5=8, está forzado a mover ambos dados
+    expect(validTargets.sort()).toEqual(['TRACK_08']);
 
     fireEvent.click(sumCase.container.querySelector('[data-valid-target="true"][data-node-id="TRACK_08"]')!);
     expect(sumCase.onMoveTokens).toHaveBeenCalledTimes(1);
@@ -218,12 +222,23 @@ describe('components/BoardSvg (T035)', () => {
       { token_id: 0, to_node_id: 'TRACK_08' },
     ]);
 
-    const singleOnlyCase = renderBoard({ tokens: onlyActiveToken, pendingDice: [3, 5] });
+    // Excepción de exceso a META: ficha en HOME_RED_5 (paso 69). Con dados [2, 5], 69+7 se pasa, pero 69+2 llega a META
+    const overshootingTokens = [
+      makeToken('p-red', 'RED', 0, 'HOME_RED_5', 69),
+      makeToken('p-red', 'RED', 1, 'JAIL_RED', -1),
+    ];
+    const singleOnlyCase = renderBoard({ tokens: overshootingTokens, pendingDice: [2, 5] });
     fireEvent.click(singleOnlyCase.container.querySelector('[data-token-key="p-red-0"]')!);
-    fireEvent.click(singleOnlyCase.container.querySelector('[data-valid-target="true"][data-node-id="TRACK_03"]')!);
+
+    const singleTargets = Array.from(
+      singleOnlyCase.container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(singleTargets).toEqual(['META']);
+
+    fireEvent.click(singleOnlyCase.container.querySelector('[data-valid-target="true"][data-node-id="META"]')!);
     expect(singleOnlyCase.onMoveTokens).toHaveBeenCalledTimes(1);
     expect(singleOnlyCase.onMoveTokens).toHaveBeenCalledWith([
-      { token_id: 0, to_node_id: 'TRACK_03' },
+      { token_id: 0, to_node_id: 'META' },
     ]);
   });
 
@@ -414,6 +429,27 @@ describe('components/BoardSvg (T035)', () => {
 
     fireEvent.click(crownView.container.querySelector('[data-token-key="p-red-1"]')!);
     expect(crownView.onCrownToken).toHaveBeenCalledWith(1);
+  });
+
+  it('renders exactly 1 die in board overlay during single die roll in final stretch', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'META', 71),
+      makeToken('p-red', 'RED', 1, 'META', 71),
+      makeToken('p-red', 'RED', 2, 'META', 71),
+      makeToken('p-red', 'RED', 3, 'HOME_RED_3', 67),
+    ];
+    const { container } = renderBoard({
+      tokens,
+      activeColor: 'RED',
+      activeParticipantId: 'p-red',
+      localParticipantId: 'p-red',
+      turnPhase: 'WAIT_ACTION',
+      isDiceRolling: true,
+      diceOverlay: [4],
+    });
+
+    const diceElements = container.querySelectorAll('[class*="boardDie"]');
+    expect(diceElements).toHaveLength(1);
   });
 
   it('highlights recommended move token and destination without blocking other valid moves', () => {
@@ -655,6 +691,16 @@ describe('components/BoardSvg (T035)', () => {
 
     expect(greenBadge).toHaveAttribute('data-participant-color', 'GREEN');
     expect(greenBadge?.textContent).toContain('Mateo');
+
+    // Las placas de los jugadores van por fuera del SVG, no dentro del tablero
+    const svg = container.querySelector('svg');
+    expect(svg?.querySelector('[data-board-participant]')).toBeNull();
+
+    // Cada placa incluye el ícono SVG de la ficha de parqués
+    expect(redBadge?.querySelector('svg')).not.toBeNull();
+    expect(yellowBadge?.querySelector('svg')).not.toBeNull();
+    expect(blueBadge?.querySelector('svg')).not.toBeNull();
+    expect(greenBadge?.querySelector('svg')).not.toBeNull();
   });
 
   it('stages jail exit when clicking jail with 1 token in jail and active tokens on board, allowing EXIT_ONE_AND_MOVE with other token', () => {

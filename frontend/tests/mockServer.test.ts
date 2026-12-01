@@ -1361,4 +1361,170 @@ describe('services/mockServer (T016)', () => {
     expect(snapFinal.room.participants[1].tokens[2].nodeId).toBe('TRACK_17');
     expect(snapFinal.room.participants[0].tokens[1].nodeId).toBe('TRACK_17');
   });
+
+  it('rolls single die in final stretch when 3 tokens are in META and last token is <= 6 steps away, winning on exact count', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [4, 1], // Single die roll takes 4!
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(buildClientEnvelope('auth.register', { username, password: 'secret-password' }));
+      server.send(buildClientEnvelope('auth.login', { username, password: 'secret-password' }));
+      const auth = [...messages].reverse().find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+          m.event === 'auth.authenticated' && m.payload.username === username,
+      );
+      return auth!.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    )!;
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    // Setup: 3 tokens in META, token 3 at HOME_RED_3 (67, 4 casillas to META)
+    const snap = server.getSnapshot();
+    snap.room.participants[0].tokens[0] = { tokenId: 0, color: 'RED', nodeId: 'META', stepsFromSalida: 71 };
+    snap.room.participants[0].tokens[1] = { tokenId: 1, color: 'RED', nodeId: 'META', stepsFromSalida: 71 };
+    snap.room.participants[0].tokens[2] = { tokenId: 2, color: 'RED', nodeId: 'META', stepsFromSalida: 71 };
+    snap.room.participants[0].tokens[3] = { tokenId: 3, color: 'RED', nodeId: 'HOME_RED_3', stepsFromSalida: 67 };
+    server.restoreSnapshot(snap);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+
+    const diceEvent = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.dice_rolled' }> =>
+        m.event === 'match.dice_rolled',
+    );
+    expect(diceEvent?.payload.dice).toEqual([4]); // Exactly 1 die!
+    expect(diceEvent?.payload.is_pair).toBe(false);
+
+    // Moving 4 steps reaches META and wins the match
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 3, to_node_id: 'META' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+
+    const finishEvent = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.finished' }> =>
+        m.event === 'match.finished',
+    );
+    expect(finishEvent).not.toBeUndefined();
+    expect(finishEvent?.payload.winner_name).toBe('ana');
+    expect(finishEvent?.payload.finish_reason).toBe('FOUR_TOKENS_META');
+  });
+
+  it('enforces moving both dice when legal and only allows single die when sum overshoots META', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [3, 5],
+      [2, 5],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(buildClientEnvelope('auth.register', { username, password: 'secret-password' }));
+      server.send(buildClientEnvelope('auth.login', { username, password: 'secret-password' }));
+      const auth = [...messages].reverse().find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+          m.event === 'auth.authenticated' && m.payload.username === username,
+      );
+      return auth!.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    )!;
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    // Setup: exactly 1 token on board at TRACK_00, other 3 in jail
+    const snap = server.getSnapshot();
+    snap.room.participants[0].tokens[0] = { tokenId: 0, color: 'RED', nodeId: 'TRACK_00', stepsFromSalida: 0 };
+    server.restoreSnapshot(snap);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+
+    // 1) Attempt to move only 1 die (+3) when sum (+8) is legal: rejected!
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_03' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    const errorEvent = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
+        m.event === 'server.error',
+    );
+    expect(errorEvent?.payload.code).toBe('ILLEGAL_MOVE');
+    expect(errorEvent?.payload.message).toContain('forzado a mover ambos dados');
+
+    // 2) Moving sum (+8) is accepted
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'TRACK_08' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    const boardEvent = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+        m.event === 'match.board_updated',
+    );
+    expect(boardEvent?.payload.moved_tokens[0].to_node_id).toBe('TRACK_08');
+
+    // 3) Setup: Token at HOME_RED_5 (69 steps), roll is [2, 5] = 7 (overshoots META at 71).
+    // Single die 2 reaches META (69+2 = 71).
+    const snap2 = server.getSnapshot();
+    snap2.room.participants[0].tokens[0] = { tokenId: 0, color: 'RED', nodeId: 'HOME_RED_5', stepsFromSalida: 69 };
+    snap2.room.activeTurnIndex = 0;
+    snap2.room.turnPhase = 'WAIT_ROLL';
+    server.restoreSnapshot(snap2);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    // Moving single die 2 to META succeeds by the Exceso a META exception
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'META' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    const overshootMove = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+        m.event === 'match.board_updated',
+    );
+    expect(overshootMove?.payload.moved_tokens[0].to_node_id).toBe('META');
+  });
 });

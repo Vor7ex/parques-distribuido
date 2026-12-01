@@ -1157,8 +1157,9 @@ describe('components/MatchView', () => {
       });
     });
 
-    // Los 4 participantes aparecen directamente sobre el tablero
+    // Los 4 participantes aparecen por fuera del tablero junto a su respectivo color
     expect(container.querySelectorAll('[data-board-participant]')).toHaveLength(4);
+    expect(container.querySelector('svg')?.querySelector('[data-board-participant]')).toBeNull();
     expect(screen.getByRole('button', { name: /sugerir mejor jugada/i })).toBeInTheDocument();
 
     // Pasa turno al Bot Amarillo: limpia recomendación y deshabilita dados del humano

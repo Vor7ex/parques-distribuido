@@ -1,14 +1,165 @@
 .wrapper {
-  width: min(100%, 780px, calc(100dvh - 108px));
+  width: 100%;
+  max-width: 1080px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.55rem;
 }
 
-@media (max-width: 860px) {
-  .wrapper {
-    width: min(100%, 560px);
+.boardArea {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.sideColumnLeft {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  flex-shrink: 0;
+  padding: 0.6rem 0;
+  align-items: flex-end;
+}
+
+.sideColumnRight {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  flex-shrink: 0;
+  padding: 0.6rem 0;
+  align-items: flex-start;
+}
+
+.badgeSpacer {
+  width: 140px;
+  height: 2.6rem;
+  visibility: hidden;
+}
+
+.playerBadge {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--ink);
+  background-color: var(--bg-surface);
+  box-shadow: 0 2px 0 var(--surface-ledge);
+  box-sizing: border-box;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.playerBadgeRight {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.playerBadgeActive {
+  border-width: 2.5px;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 0 var(--surface-ledge), 0 0 0 2px var(--focus-ring);
+  background-color: var(--bg-surface);
+}
+
+.playerBadgeOffline {
+  opacity: 0.55;
+}
+
+.badgeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.playerBadgeRight .badgeBody {
+  align-items: flex-end;
+}
+
+.badgeName {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.playerBadgeActive .badgeName {
+  color: var(--ink);
+  font-weight: 900;
+}
+
+.badgeNameOffline {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.badgeTags {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.playerBadgeRight .badgeTags {
+  justify-content: flex-end;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0.12rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid #1e1915;
+  color: #1e1915;
+  line-height: 1.15;
+}
+
+.tagSelf {
+  background-color: var(--status-success-soft);
+}
+
+.tagActive {
+  background-color: var(--status-warning-soft);
+}
+
+.tagBot {
+  background-color: var(--bg-subtle);
+}
+
+.tagOffline {
+  background-color: var(--status-danger-soft);
+}
+
+@media (max-width: 900px) {
+  .boardArea {
+    flex-direction: column;
+    align-items: center;
+  }
+  .sideColumnLeft,
+  .sideColumnRight {
+    flex-direction: row;
+    width: 100%;
+    max-width: min(100%, 560px);
+    justify-content: space-between;
+    padding: 0.25rem 0;
   }
 }
 
@@ -48,7 +199,9 @@
 
 .boardFrame {
   position: relative;
-  width: 100%;
+  flex: 0 0 auto;
+  width: min(780px, calc(100dvh - 100px), 100%);
+  max-width: min(780px, calc(100dvh - 100px), 100%);
   aspect-ratio: 1 / 1;
   padding: 0.55rem;
   border: 2.5px solid var(--ink);

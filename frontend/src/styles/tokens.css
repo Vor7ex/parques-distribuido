@@ -53,4 +53,5 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --shadow-ambient: 0 8px 18px rgb(30 25 21 / 10%);
+  --sidebar-width: 340px;
 }

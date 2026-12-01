@@ -38,7 +38,7 @@ export interface UseBoardInteractionParams {
   localParticipantId: string | null;
   activeParticipantId: string | null;
   turnPhase: TurnPhase | null;
-  pendingDice: readonly [DieValue, DieValue] | null;
+  pendingDice: readonly DieValue[] | null;
   recommendedMoves?: readonly MoveIntent[];
   jailSingleMoveDie: DieValue | null;
   onMoveTokens: (moves: [MoveIntent] | [MoveIntent, MoveIntent]) => void;
@@ -143,13 +143,17 @@ export function useBoardInteraction({
       pendingDice,
       stagedMove,
       jailSingleMoveDie,
+      tokens,
+      localParticipantId,
     );
   }, [
     isLocalTurn,
     jailSingleMoveDie,
+    localParticipantId,
     pendingDice,
     selectedToken,
     stagedMove,
+    tokens,
     turnPhase,
   ]);
 
@@ -169,7 +173,9 @@ export function useBoardInteraction({
             t.node_id !== 'META',
         ).length
       : 0;
-  const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
+  const isPair = Boolean(
+    pendingDice && pendingDice.length === 2 && pendingDice[0] === pendingDice[1],
+  );
   const canExitOneFromJail =
     isLocalTurn &&
     turnPhase === 'WAIT_ACTION' &&
@@ -293,6 +299,8 @@ export function useBoardInteraction({
       pendingDice,
       stagedMove,
       jailSingleMoveDie,
+      tokens,
+      localParticipantId,
     );
     const svg = event.currentTarget.ownerSVGElement;
     if (!svg || validTargets.length === 0) {
@@ -370,6 +378,7 @@ export function useBoardInteraction({
     pendingDice,
     stagedMove,
     jailSingleMoveDie,
+    tokens,
   );
   const activeTargets = dragState?.moved ? dragState.validTargets : selectedTargets;
   const activeTargetTokenId = dragState?.moved

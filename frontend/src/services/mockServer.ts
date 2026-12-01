@@ -108,7 +108,7 @@ interface RoomState {
   activeTurnIndex: number;
   turnPhase: TurnPhase;
   turnDeadlineMs: number | null;
-  pendingDice: [DieValue, DieValue] | null;
+  pendingDice: readonly DieValue[] | null;
   consecutivePairs: number;
   jailAttemptsLeft: number;
   matchId: string | null;
@@ -480,7 +480,7 @@ export function createMockEngine(
 
   const findBestRecommendation = (
     participant: MockParticipant,
-    dice: [DieValue, DieValue],
+    dice: readonly DieValue[],
   ): {
     actionKind: ActionKind;
     moves: PlannedStep[];
@@ -490,12 +490,40 @@ export function createMockEngine(
     if (!color) {
       return null;
     }
-    const [d1, d2] = dice;
-    const isPair = d1 === d2;
-    const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
     const onBoard = participant.tokens.filter(
       (t) => t.stepsFromSalida >= 0 && t.stepsFromSalida < 71,
     );
+
+    if (dice.length === 1) {
+      const d = dice[0];
+      const token = onBoard[0];
+      if (!token) {
+        return null;
+      }
+      const target = advanceNode(token.nodeId, color, d);
+      if (!target) {
+        return null;
+      }
+      return {
+        actionKind: 'MOVE_SINGLE',
+        moves: [
+          {
+            token_id: token.tokenId,
+            from_node_id: token.nodeId,
+            to_node_id: target,
+            steps: d,
+          },
+        ],
+        justification:
+          target === 'META'
+            ? 'Lleva tu última ficha directamente a la meta para ganar la partida.'
+            : `Avanza ${d} casilla(s) hacia la meta.`,
+      };
+    }
+
+    const [d1, d2] = dice;
+    const isPair = d1 === d2;
+    const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
 
     let best: {
       score: number;
@@ -1277,13 +1305,88 @@ export function createMockEngine(
         return;
       }
 
-      const dice = rollDice();
-      const isPair = dice[0] === dice[1];
       const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
       const onBoard = participant.tokens.filter(
         (t) => t.stepsFromSalida >= 0 && t.nodeId !== 'META',
       );
+      const inMeta = participant.tokens.filter((t) => t.nodeId === 'META');
       const allInJail = inJail.length > 0 && onBoard.length === 0;
+
+      // REGLA: Lanzar un solo dado cuando la última ficha está en la recta final (<= 6 de META)
+      const isSingleDieRoll =
+        inMeta.length === 3 &&
+        onBoard.length === 1 &&
+        71 - onBoard[0].stepsFromSalida <= 6;
+
+      if (isSingleDieRoll) {
+        const rolled = rollDice();
+        const d = rolled[0];
+        const dice: [DieValue] = [d];
+        const lastToken = onBoard[0];
+        const target = advanceNode(lastToken.nodeId, participant.color, d);
+        const hasLegalMoves = target !== null;
+
+        room.pendingDice = dice;
+        room.consecutivePairs = 0;
+        room.turnPhase = hasLegalMoves ? 'WAIT_ACTION' : 'WAIT_ROLL';
+
+        emit({
+          event: 'match.dice_rolled',
+          delivery: 'broadcast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: envelope.request_id ?? null,
+          payload: {
+            participant_id: participant.participantId,
+            is_bot: participant.isBot,
+            dice,
+            is_pair: false,
+            consecutive_pairs: 0,
+            jail_attempts_left: 3,
+            has_legal_moves: hasLegalMoves,
+            turn_phase: room.turnPhase,
+            notice_text: hasLegalMoves
+              ? target === 'META'
+                ? '¡Sacaste el número exacto para coronar en la meta!'
+                : `${participant.displayName} sacó un ${d}.`
+              : `${participant.displayName} sacó un ${d} y se pasa de la meta.`,
+          },
+        });
+
+        if (!hasLegalMoves) {
+          advanceTurn('NO_LEGAL_MOVES', null);
+          return;
+        }
+
+        emit({
+          event: 'match.move_recommendation',
+          delivery: 'unicast',
+          timestamp_ms: now(),
+          room_id: 'global',
+          request_id: null,
+          payload: {
+            recommendation_id: nextId('rec'),
+            dice,
+            action_kind: 'MOVE_SINGLE',
+            suggested_moves: [
+              {
+                token_id: lastToken.tokenId,
+                from_node_id: lastToken.nodeId,
+                to_node_id: target,
+                steps: d,
+              },
+            ],
+            justification:
+              target === 'META'
+                ? 'Lleva tu última ficha directamente a la meta para ganar la partida.'
+                : `Avanza ${d} casilla(s) hacia la meta.`,
+          },
+        });
+        return;
+      }
+
+      const dice = rollDice();
+      const isPair = dice[0] === dice[1];
 
       if (allInJail) {
         if (isPair) {
@@ -1490,6 +1593,16 @@ export function createMockEngine(
       }> = [];
 
       if (envelope.payload.moves.length === 2) {
+        if (room.pendingDice.length !== 2) {
+          emitError(
+            'ILLEGAL_MOVE',
+            'Solo puedes mover una ficha con un dado.',
+            envelope.event,
+            envelope.request_id,
+          );
+          return;
+        }
+        const [d1, d2] = room.pendingDice;
         const [firstIntent, secondIntent] = envelope.payload.moves;
         if (firstIntent.token_id === secondIntent.token_id) {
           emitError(
@@ -1561,26 +1674,90 @@ export function createMockEngine(
           );
           return;
         }
-        const candidateSteps = [d1 + d2, d1, d2].find(
-          (steps) =>
-            advanceNode(token.nodeId, participant.color as PlayerColor, steps) ===
-            intent.to_node_id,
-        );
-        if (candidateSteps === undefined) {
-          emitError(
-            'ILLEGAL_MOVE',
-            'La casilla destino no coincide con el conteo de dados.',
-            envelope.event,
-            envelope.request_id,
+
+        if (room.pendingDice.length === 1) {
+          const d = room.pendingDice[0];
+          if (
+            advanceNode(token.nodeId, participant.color as PlayerColor, d) !==
+            intent.to_node_id
+          ) {
+            emitError(
+              'ILLEGAL_MOVE',
+              'La casilla destino no coincide con el dado lanzado.',
+              envelope.event,
+              envelope.request_id,
+            );
+            return;
+          }
+          plannedMoves.push({
+            token,
+            from: token.nodeId,
+            to: intent.to_node_id,
+            steps: d,
+          });
+        } else {
+          const [d1, d2] = room.pendingDice;
+          const onBoardTokens = participant.tokens.filter(
+            (t) => t.stepsFromSalida >= 0 && t.nodeId !== 'META',
           );
-          return;
+          const destSum = advanceNode(
+            token.nodeId,
+            participant.color as PlayerColor,
+            d1 + d2,
+          );
+          const canMoveSum = destSum !== null;
+          const otherTokens = onBoardTokens.filter(
+            (o) => o.tokenId !== token.tokenId,
+          );
+          const canOtherMove = otherTokens.some(
+            (o) =>
+              advanceNode(o.nodeId, participant.color as PlayerColor, d1) !==
+                null ||
+              advanceNode(o.nodeId, participant.color as PlayerColor, d2) !==
+                null,
+          );
+
+          if (canMoveSum && intent.to_node_id === destSum) {
+            plannedMoves.push({
+              token,
+              from: token.nodeId,
+              to: intent.to_node_id,
+              steps: d1 + d2,
+            });
+          } else if (!canMoveSum && !canOtherMove) {
+            const candidateSteps = [d1, d2].find(
+              (steps) =>
+                advanceNode(
+                  token.nodeId,
+                  participant.color as PlayerColor,
+                  steps,
+                ) === intent.to_node_id,
+            );
+            if (candidateSteps === undefined) {
+              emitError(
+                'ILLEGAL_MOVE',
+                'La casilla destino no coincide con el conteo de dados.',
+                envelope.event,
+                envelope.request_id,
+              );
+              return;
+            }
+            plannedMoves.push({
+              token,
+              from: token.nodeId,
+              to: intent.to_node_id,
+              steps: candidateSteps,
+            });
+          } else {
+            emitError(
+              'ILLEGAL_MOVE',
+              'Estás forzado a mover ambos dados siempre que sea posible.',
+              envelope.event,
+              envelope.request_id,
+            );
+            return;
+          }
         }
-        plannedMoves.push({
-          token,
-          from: token.nodeId,
-          to: intent.to_node_id,
-          steps: candidateSteps,
-        });
       }
 
       const movedTokens: MovedTokenRecord[] = [];

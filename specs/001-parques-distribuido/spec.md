@@ -254,11 +254,21 @@ calcula la probabilidad de victoria solicitada.
   - Cuando tenga 1 ficha en la cárcel y al menos 1 ficha en juego en el tablero, al obtener pares el jugador
     saca la ficha de la cárcel a Salida y conserva el valor del otro dado para mover cualquier otra ficha en
     juego (`EXIT_ONE_AND_MOVE`), conservando el turno para volver a lanzar dados por haber obtenido pares (ERS: RF-05).
-- **FR-006**: El sistema DEBE generar todos los lanzamientos de 2 dados de forma centralizada fuera
-  del control del jugador, permitir mover 1 ficha con la suma secuencial o dividir los dos dados
-  entre 2 fichas distintas, permitir mover un único dado cuando no exista ninguna jugada legal que
-  aproveche ambos dados simultáneamente y validar que cada casilla destino corresponda al conteo
-  exacto de casillas (ERS: RF-06, RNF-01).
+- **FR-006**: El sistema DEBE generar todos los lanzamientos de dados de forma centralizada fuera
+  del control del jugador, forzando a mover ambos dados (`MOVE_SUM` o `MOVE_SPLIT`) siempre que sea
+  legalmente posible sin permitir descartar dados arbitrariamente (ERS: RF-06, RNF-01).
+  Aplica las siguientes reglas obligatorias de dados y movimiento:
+  - **Uso obligatorio de ambos dados**: Si el jugador tiene una sola ficha en juego y la suma de ambos
+    dados no excede la meta, o si tiene varias fichas y puede dividir los dados entre ellas, está obligado
+    a utilizar ambos dados.
+  - **Excepción de exceso al entrar a meta**: Si una ficha está cerca de coronar y la suma de los dos dados
+    se pasa de META, se autoriza mover el valor de un solo dado si este permite entrar exactamente a META
+    (o acercarse sin pasarse), perdiéndose el segundo dado. Si ambos dados por separado se pasan de META y
+    no hay otra ficha para mover, se pierde el turno (`NO_LEGAL_MOVES`).
+  - **Tirada de un solo dado en la recta final**: Cuando al jugador le quede una sola ficha en juego (las
+    otras 3 ya coronadas en `META`) y esta se encuentre en la recta final (a 6 o menos casillas de coronar),
+    el sistema DEBE lanzar UN SOLO DADO (`dice: [d]`), garantizando equilibrio probabilístico ($1/6$) y
+    evitando la imposibilidad matemática de coronar a 1 casilla de meta con dos dados.
 - **FR-007**: El sistema DEBE retener el turno del jugador cuando obtenga pares y otorgar el derecho de
   retirar/coronar directamente del juego una ficha elegida por el jugador al lograr 3 pares consecutivos en el
   mismo turno (`WAIT_CROWN_CHOICE`); tras coronar una ficha a la meta, no se pasa al siguiente turno: el jugador

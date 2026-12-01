@@ -95,7 +95,7 @@ export const DRAG_THRESHOLD_SVG_UNITS = 6;
 export function buildTurnKey(
   activeParticipantId: string | null,
   turnPhase: TurnPhase | null,
-  pendingDice: readonly [DieValue, DieValue] | null,
+  pendingDice: readonly DieValue[] | null,
   jailSingleMoveDie: DieValue | null | undefined,
   tokens: readonly TokenSnapshot[],
 ): string {
@@ -172,9 +172,11 @@ export function clientPointToSvgPoint(
 export function computeValidTargetsForToken(
   token: TokenSnapshot,
   turnPhase: TurnPhase | null,
-  pendingDice: readonly [DieValue, DieValue] | null,
+  pendingDice: readonly DieValue[] | null,
   stagedMove: StagedSplitMove | null,
   jailSingleMoveDie: DieValue | null | undefined,
+  tokens?: readonly TokenSnapshot[],
+  localParticipantId?: string | null,
 ): TargetOption[] {
   if (token.steps_from_salida < 0 || token.node_id === 'META') {
     return [];
@@ -194,9 +196,28 @@ export function computeValidTargetsForToken(
       },
     ];
   }
-  if (turnPhase !== 'WAIT_ACTION' || !pendingDice) {
+  if (turnPhase !== 'WAIT_ACTION' || !pendingDice || pendingDice.length === 0) {
     return [];
   }
+
+  // Tirada de 1 solo dado en recta final (última ficha a <= 6 de meta)
+  if (pendingDice.length === 1) {
+    const d = pendingDice[0];
+    const dest = advanceNode(token.node_id, token.color, d);
+    if (!dest) {
+      return [];
+    }
+    return [
+      {
+        nodeId: dest,
+        steps: d,
+        label: `+${d}`,
+        usesBothDice: true,
+        remainingDie: null,
+      },
+    ];
+  }
+
   const [d1, d2] = pendingDice;
   if (stagedMove) {
     if (token.token_id === stagedMove.tokenId) {
@@ -221,16 +242,71 @@ export function computeValidTargetsForToken(
     ];
   }
 
+  const destSum = advanceNode(token.node_id, token.color, d1 + d2);
+  const canMoveSum = destSum !== null;
+
+  const canOtherMoveD1 =
+    tokens && localParticipantId
+      ? canAnyOtherTokenAdvance(tokens, localParticipantId, token.token_id, d1)
+      : false;
+  const canOtherMoveD2 =
+    tokens && localParticipantId
+      ? canAnyOtherTokenAdvance(tokens, localParticipantId, token.token_id, d2)
+      : false;
+
+  const isPair = d1 === d2;
+  const hasJailPartner =
+    tokens && localParticipantId
+      ? Boolean(
+          isPair &&
+          tokens.some(
+            (t) =>
+              t.participant_id === localParticipantId &&
+              t.steps_from_salida < 0,
+          ) &&
+          tokens.some(
+            (t) =>
+              t.participant_id === localParticipantId &&
+              t.steps_from_salida >= 0 &&
+              t.node_id !== 'META',
+          ),
+        )
+      : false;
+
   const stepCandidates: Array<{
     steps: number;
     usesBothDice: boolean;
     remainingDie: DieValue | null;
-  }> = [
-    { steps: d1 + d2, usesBothDice: true, remainingDie: null },
-    { steps: d1, usesBothDice: false, remainingDie: d2 },
-  ];
-  if (d2 !== d1) {
+  }> = [];
+
+  // 1. Si la suma de ambos dados es legal, es obligatoria
+  if (canMoveSum) {
+    stepCandidates.push({
+      steps: d1 + d2,
+      usesBothDice: true,
+      remainingDie: null,
+    });
+  }
+
+  // 2. Si otra ficha en juego puede avanzar con el segundo dado, o hay ficha en cárcel para EXIT_ONE_AND_MOVE, se permite dividir
+  if (canOtherMoveD2 || hasJailPartner) {
+    stepCandidates.push({ steps: d1, usesBothDice: false, remainingDie: d2 });
+  }
+  if ((canOtherMoveD1 || hasJailPartner) && d2 !== d1) {
     stepCandidates.push({ steps: d2, usesBothDice: false, remainingDie: d1 });
+  }
+
+  // 3. Excepción "Exceso al entrar a META": si la suma se pasa y no hay otra ficha para mover,
+  // se permite usar un solo dado que no se pase
+  if (!canMoveSum && !canOtherMoveD1 && !canOtherMoveD2) {
+    stepCandidates.push({ steps: d1, usesBothDice: false, remainingDie: null });
+    if (d2 !== d1) {
+      stepCandidates.push({
+        steps: d2,
+        usesBothDice: false,
+        remainingDie: null,
+      });
+    }
   }
 
   const options: TargetOption[] = [];
@@ -257,9 +333,10 @@ export function canInteractBoardToken(
   isLocalTurn: boolean,
   localParticipantId: string | null,
   turnPhase: TurnPhase | null,
-  pendingDice: readonly [DieValue, DieValue] | null,
+  pendingDice: readonly DieValue[] | null,
   stagedMove: StagedSplitMove | null,
   jailSingleMoveDie: DieValue | null | undefined,
+  tokens?: readonly TokenSnapshot[],
 ): boolean {
   if (!isLocalTurn || token.participant_id !== localParticipantId) {
     return false;
@@ -277,6 +354,8 @@ export function canInteractBoardToken(
       pendingDice,
       stagedMove,
       jailSingleMoveDie,
+      tokens,
+      localParticipantId,
     ).length > 0
   );
 }
@@ -341,9 +420,10 @@ export function partitionBoardTokens(
   isLocalTurn: boolean,
   localParticipantId: string | null,
   turnPhase: TurnPhase | null,
-  pendingDice: readonly [DieValue, DieValue] | null,
+  pendingDice: readonly DieValue[] | null,
   stagedMove: StagedSplitMove | null,
   jailSingleMoveDie: DieValue | null | undefined,
+  tokens?: readonly TokenSnapshot[],
 ): {
   passiveTokens: TokenRenderEntry[];
   activeTokens: TokenRenderEntry[];
@@ -370,6 +450,7 @@ export function partitionBoardTokens(
           pendingDice,
           stagedMove,
           jailSingleMoveDie,
+          tokens,
         ),
       };
       if (entry.interactive) {

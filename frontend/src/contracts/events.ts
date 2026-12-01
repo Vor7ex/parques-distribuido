@@ -229,7 +229,7 @@ export interface UnicastPayloadByEvent {
   };
   'match.move_recommendation': {
     recommendation_id: string;
-    dice: [DieValue, DieValue];
+    dice: [DieValue, DieValue] | [DieValue];
     action_kind: ActionKind;
     suggested_moves: PlannedStep[];
     justification: string;
@@ -282,7 +282,7 @@ export interface BroadcastPayloadByEvent {
   'match.dice_rolled': {
     participant_id: string;
     is_bot: boolean;
-    dice: [DieValue, DieValue];
+    dice: [DieValue, DieValue] | [DieValue];
     is_pair: boolean;
     consecutive_pairs: number;
     jail_attempts_left: number;
