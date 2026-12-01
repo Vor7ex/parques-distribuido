@@ -16,6 +16,7 @@ import {
   rollingDiceSprite,
   whiteDiceSprite,
 } from './diceAssets';
+import { formatFriendlyJustification } from './noticeFormatter';
 import styles from './DiceControls.module.css';
 
 export interface DiceControlsProps {
@@ -434,9 +435,16 @@ export function DiceControls({
         )}
 
         {isRecVisible && recommendation && (
-          <p className={styles.recommendation}>
-            {summarizeRecommendation(recommendation, inJailCount)}
-          </p>
+          <div className={styles.recommendation}>
+            <p className={styles.recommendationAction}>
+              {summarizeRecommendation(recommendation, inJailCount)}
+            </p>
+            {recommendation.justification.trim() && (
+              <p className={styles.recommendationReason}>
+                Por qué: {formatFriendlyJustification(recommendation.justification)}
+              </p>
+            )}
+          </div>
         )}
 
         {!isConnected && (

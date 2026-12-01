@@ -148,13 +148,27 @@
 
 .recommendation {
   margin: 0;
-  padding: 0.6rem 0.75rem;
+  padding: 0.65rem 0.75rem;
   border: 1.5px solid var(--ink);
   border-radius: var(--radius-md);
   background-color: var(--status-warning-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  color: var(--text-primary);
+}
+
+.recommendationAction {
+  margin: 0;
   font-size: 0.84rem;
   font-weight: 700;
-  color: var(--text-primary);
+}
+
+.recommendationReason {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .hint {

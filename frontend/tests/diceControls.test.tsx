@@ -369,5 +369,30 @@ describe('components/DiceControls (T036)', () => {
     expect(
       screen.getByText(/saca una ficha de la cárcel y mueve la ficha marcada 3 casillas hacia adelante\./i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/por qué: saca 1 ficha de la cárcel y avanza la ficha a un seguro\./i),
+    ).toBeInTheDocument();
+  });
+
+  it('formats tactical recommendation justification in friendly natural language without raw node IDs', () => {
+    renderDiceControls({
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [2, 3],
+      recommendation: {
+        recommendation_id: 'rec-safe',
+        dice: [2, 3],
+        action_kind: 'MOVE_SUM',
+        suggested_moves: [
+          { token_id: 0, from_node_id: 'TRACK_02', to_node_id: 'TRACK_07', steps: 5 },
+        ],
+        justification: 'Protege la ficha #1 en zona segura (TRACK_07) evitando amenaza rival.',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /sugerir mejor jugada/i }));
+    expect(
+      screen.getByText(/por qué: protege la ficha en zona segura evitando amenaza rival\./i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/TRACK_07|#1/)).not.toBeInTheDocument();
   });
 });

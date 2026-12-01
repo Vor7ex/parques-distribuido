@@ -54,15 +54,16 @@ const NODE_ID_SOURCE =
   'TRACK_\\d{2}|HOME_(?:RED|YELLOW|BLUE|GREEN)_\\d|JAIL_(?:RED|YELLOW|BLUE|GREEN)';
 
 const PREPOSITION_NODE_RE = new RegExp(
-  `\\b(a|hacia|en|desde)\\s+(${NODE_ID_SOURCE})\\b`,
+  `\\b(a|hacia|hasta|en|desde)\\s+(${NODE_ID_SOURCE})\\b`,
   'gi',
 );
 const BARE_NODE_RE = new RegExp(`\\b(${NODE_ID_SOURCE})\\b`, 'gi');
 const TOKEN_HASH_RE = /\b(ficha)\s*#\d+\b/gi;
+const ARTICLE_TOKEN_HASH_RE = /\b(la|una)\s+ficha\s*#\d+\b/gi;
+const PAREN_NODE_RE = new RegExp(`\\s*\\((?:${NODE_ID_SOURCE})\\)`, 'gi');
 
-export function formatFriendlyNotice(rawText: string): string {
-  const withoutTokenNumbers = rawText.replace(TOKEN_HASH_RE, 'una ficha');
-  const withPrepositions = withoutTokenNumbers.replace(
+function replaceNodeReferences(text: string): string {
+  const withPrepositions = text.replace(
     PREPOSITION_NODE_RE,
     (_match, rawPrep: string, rawNodeId: string) => {
       const phrases = describeNode(rawNodeId.toUpperCase());
@@ -82,4 +83,23 @@ export function formatFriendlyNotice(rawText: string): string {
     })
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+export function formatFriendlyNotice(rawText: string): string {
+  const withoutTokenNumbers = rawText.replace(TOKEN_HASH_RE, 'una ficha');
+  return replaceNodeReferences(withoutTokenNumbers);
+}
+
+export function formatFriendlyJustification(rawText: string): string {
+  const cleaned = rawText
+    .replace(PAREN_NODE_RE, '')
+    .replace(ARTICLE_TOKEN_HASH_RE, '$1 ficha')
+    .replace(TOKEN_HASH_RE, 'una ficha')
+    .replace(/\bhasta META\b/gi, 'a la meta')
+    .replace(/\bhacia META\b/gi, 'hacia la meta')
+    .replace(/\ben META\b/gi, 'en la meta')
+    .replace(/\bMETA\b/g, 'la meta')
+    .replace(/\ba SALIDA\b/gi, 'a la Salida')
+    .replace(/\bSALIDA\b/g, 'la Salida');
+  return replaceNodeReferences(cleaned);
 }
