@@ -7,9 +7,16 @@ import logging
 import socket
 import threading
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from src.network.http_static import (
+    ReplaySocket,
+    build_static_http_response,
+    is_websocket_upgrade,
+    read_http_request_head,
+)
 from src.network.websocket_framing import (
     WebSocketChannel,
     WebSocketFramingError,
@@ -101,6 +108,7 @@ class ClientThread(threading.Thread):
         ping_timeout: float | None = 10.0,
         close_timeout: float = 1.0,
         handshake_timeout: float | None = 5.0,
+        static_dir: Path | None = None,
         daemon: bool = True,
     ) -> None:
         self.socket_id = socket_id or uuid4().hex
@@ -113,13 +121,30 @@ class ClientThread(threading.Thread):
         self._ping_timeout = ping_timeout
         self._close_timeout = close_timeout
         self._handshake_timeout = handshake_timeout
+        self._static_dir = static_dir
 
     def run(self) -> None:
         channel: WebSocketChannel | None = None
         registered = False
         try:
+            sock_for_ws: Any = self._sock
+            if self._static_dir is not None:
+                head, raw_head = read_http_request_head(
+                    self._sock,
+                    timeout=self._handshake_timeout,
+                )
+                if not is_websocket_upgrade(head.headers):
+                    response = build_static_http_response(
+                        head.method,
+                        head.target,
+                        self._static_dir,
+                    )
+                    self._sock.sendall(response)
+                    return
+                sock_for_ws = ReplaySocket(self._sock, raw_head)
+
             channel = perform_server_handshake(
-                self._sock,
+                sock_for_ws,
                 ping_interval=self._ping_interval,
                 ping_timeout=self._ping_timeout,
                 close_timeout=self._close_timeout,
@@ -139,7 +164,7 @@ class ClientThread(threading.Thread):
                         "Unhandled exception in message callback for %s",
                         self.socket_id,
                     )
-        except (WebSocketFramingError, EOFError, OSError) as exc:
+        except (WebSocketFramingError, EOFError, OSError, ValueError) as exc:
             _LOGGER.debug("Transport closed for %s: %s", self.socket_id, exc)
         finally:
             if registered:

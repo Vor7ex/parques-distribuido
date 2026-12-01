@@ -110,6 +110,7 @@ class ParquesServer:
                 ping_timeout=self._ping_timeout,
                 close_timeout=self._close_timeout,
                 handshake_timeout=self._handshake_timeout,
+                static_dir=self.config.static_dir,
             )
             with self._workers_lock:
                 self._workers = [w for w in self._workers if w.is_alive()]
@@ -166,6 +167,14 @@ class ParquesServer:
                 worker.join(timeout=2.0)
 
 
+def resolve_default_static_dir() -> Path | None:
+    """Return built frontend/dist path if present on disk."""
+    candidate = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (candidate / "index.html").is_file():
+        return candidate
+    return None
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser aligned with quickstart.md."""
     defaults = ServerConfig.from_env()
@@ -177,6 +186,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=Path,
         default=defaults.db_path,
         help="Path to SQLite database file",
+    )
+    parser.add_argument(
+        "--static-dir",
+        type=Path,
+        default=defaults.static_dir,
+        help="Directory with compiled frontend assets to serve over HTTP",
+    )
+    parser.add_argument(
+        "--no-static",
+        action="store_true",
+        help="Disable serving static HTTP files even if frontend/dist exists",
     )
     return parser
 
@@ -231,11 +251,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = build_arg_parser().parse_args(argv)
     defaults = ServerConfig.from_env()
+    if args.no_static:
+        static_dir = None
+    elif args.static_dir is not None:
+        static_dir = args.static_dir
+    else:
+        static_dir = resolve_default_static_dir()
     config = replace(
         defaults,
         host=args.host,
         port=args.port,
         db_path=args.db_path,
+        static_dir=static_dir,
     )
     server = create_server(config)
     server.serve_forever()

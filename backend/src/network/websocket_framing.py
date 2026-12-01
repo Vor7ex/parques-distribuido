@@ -74,7 +74,7 @@ class WebSocketChannel:
 
 
 def perform_server_handshake(
-    conn: socket.socket,
+    conn: Any,
     *,
     ping_interval: float | None = 10.0,
     ping_timeout: float | None = 10.0,

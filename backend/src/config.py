@@ -14,6 +14,7 @@ class ServerConfig:
     host: str = "0.0.0.0"
     port: int = 8765
     db_path: Path = Path("parques.db")
+    static_dir: Path | None = None
     turn_timeout_seconds: int = 60
     berkeley_timeout_ms: int = 1_500
     berkeley_max_skew_ms: int = 5_000
@@ -42,8 +43,9 @@ class ServerConfig:
         """Build a ServerConfig instance applying PARQUES_* environment overrides."""
         defaults = cls()
         host = os.environ.get("PARQUES_HOST", defaults.host)
-        port_raw = os.environ.get("PARQUES_PORT")
+        port_raw = os.environ.get("PARQUES_PORT") or os.environ.get("PORT")
         db_raw = os.environ.get("PARQUES_DB_PATH")
+        static_raw = os.environ.get("PARQUES_STATIC_DIR")
         timeout_raw = os.environ.get("PARQUES_TURN_TIMEOUT_SECONDS")
         berkeley_raw = os.environ.get("PARQUES_BERKELEY_TIMEOUT_MS")
         berkeley_skew_raw = os.environ.get("PARQUES_BERKELEY_MAX_SKEW_MS")
@@ -52,6 +54,11 @@ class ServerConfig:
             host=host,
             port=int(port_raw) if port_raw is not None else defaults.port,
             db_path=Path(db_raw) if db_raw is not None else defaults.db_path,
+            static_dir=(
+                Path(static_raw.strip())
+                if static_raw is not None and static_raw.strip()
+                else defaults.static_dir
+            ),
             turn_timeout_seconds=(
                 int(timeout_raw)
                 if timeout_raw is not None

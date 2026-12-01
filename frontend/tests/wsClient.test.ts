@@ -7,6 +7,7 @@ import {
   createGameTransport,
   createWebSocketClient,
   resolveTransportMode,
+  resolveWebSocketUrl,
   type ConnectionStatus,
   type GameTransport,
 } from '../src/services/wsClient';
@@ -74,6 +75,45 @@ describe('services/wsClient (T015)', () => {
         VITE_WS_URL: 'ws://localhost:8765',
       }),
     ).toBe('ws');
+    expect(resolveTransportMode({ MODE: 'mock' })).toBe('mock');
+    expect(resolveTransportMode({ PROD: true })).toBe('ws');
+    expect(resolveTransportMode({ PROD: true, VITE_USE_MOCK: 'true' })).toBe(
+      'mock',
+    );
+
+    expect(
+      resolveWebSocketUrl(undefined, { protocol: 'http:', host: 'parques.local:8765' }),
+    ).toBe('ws://parques.local:8765/ws');
+    expect(
+      resolveWebSocketUrl(undefined, {
+        protocol: 'https:',
+        host: 'parques.up.railway.app',
+      }),
+    ).toBe('wss://parques.up.railway.app/ws');
+    expect(
+      resolveWebSocketUrl('/custom-ws', {
+        protocol: 'https:',
+        host: 'parques.up.railway.app',
+      }),
+    ).toBe('wss://parques.up.railway.app/custom-ws');
+    expect(
+      resolveWebSocketUrl('ws://localhost:8765', {
+        protocol: 'https:',
+        host: 'ignored.example.com',
+      }),
+    ).toBe('ws://localhost:8765');
+
+    FakeWebSocket.instances = [];
+    const sameOriginTransport = createGameTransport({
+      env: { PROD: true },
+      location: { protocol: 'https:', host: 'parques.up.railway.app' },
+      WebSocketCtor: FakeWebSocket as unknown as typeof WebSocket,
+    });
+    expect(sameOriginTransport.mode).toBe('ws');
+    sameOriginTransport.connect();
+    expect(FakeWebSocket.instances[0].url).toBe(
+      'wss://parques.up.railway.app/ws',
+    );
 
     const mockTransport: GameTransport = {
       mode: 'mock',

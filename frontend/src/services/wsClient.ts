@@ -16,6 +16,13 @@ export type TransportMode = 'mock' | 'ws';
 export interface TransportEnv {
   VITE_WS_URL?: string;
   VITE_USE_MOCK?: string;
+  MODE?: string;
+  PROD?: boolean;
+}
+
+export interface WebSocketLocationLike {
+  protocol: string;
+  host: string;
 }
 
 export interface GameTransport {
@@ -32,6 +39,7 @@ export interface CreateGameTransportOptions {
   createMock?: () => GameTransport;
   WebSocketCtor?: typeof WebSocket;
   sharedTabs?: boolean;
+  location?: WebSocketLocationLike;
 }
 
 function shouldUseSharedMock(explicit?: boolean): boolean {
@@ -51,10 +59,32 @@ function shouldUseSharedMock(explicit?: boolean): boolean {
 export function resolveTransportMode(
   env: TransportEnv = import.meta.env,
 ): TransportMode {
-  if (env.VITE_USE_MOCK === 'true') {
+  if (env.VITE_USE_MOCK === 'true' || env.MODE === 'mock') {
     return 'mock';
   }
-  return env.VITE_WS_URL?.trim() ? 'ws' : 'mock';
+  if (env.VITE_WS_URL?.trim()) {
+    return 'ws';
+  }
+  return env.PROD ? 'ws' : 'mock';
+}
+
+export function resolveWebSocketUrl(
+  rawUrl?: string,
+  locationLike: WebSocketLocationLike | undefined =
+    typeof window !== 'undefined' ? window.location : undefined,
+): string {
+  const trimmed = rawUrl?.trim();
+  if (trimmed && !trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  if (!locationLike?.host) {
+    throw new Error(
+      'VITE_WS_URL o window.location es requerido para modo WebSocket.',
+    );
+  }
+  const wsProtocol = locationLike.protocol === 'https:' ? 'wss:' : 'ws:';
+  const path = trimmed && trimmed.startsWith('/') ? trimmed : '/ws';
+  return `${wsProtocol}//${locationLike.host}${path}`;
 }
 
 function isServerEnvelope(value: unknown): value is ServerToClientEnvelope {
@@ -226,10 +256,6 @@ export function createGameTransport(
       : createMockServer();
   }
 
-  const url = env.VITE_WS_URL?.trim();
-  if (!url) {
-    throw new Error('VITE_WS_URL es requerido para modo WebSocket.');
-  }
-
+  const url = resolveWebSocketUrl(env.VITE_WS_URL, options.location);
   return createWebSocketClient(url, options.WebSocketCtor);
 }
