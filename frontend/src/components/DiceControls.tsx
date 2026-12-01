@@ -16,6 +16,7 @@ import {
   rollingDiceSprite,
   whiteDiceSprite,
 } from './diceAssets';
+import { formatFriendlyJustification } from './noticeFormatter';
 import styles from './DiceControls.module.css';
 
 export interface DiceControlsProps {
@@ -60,7 +61,8 @@ function summarizeRecommendation(
       : 'Saca tus fichas de la cárcel y conserva el turno.';
   }
   if (actionKind === 'JAIL_EXIT_ONE_AND_MOVE') {
-    const steps = moves[0]?.steps ?? dice[0];
+    const boardStep = moves.find((step) => step.steps > 0);
+    const steps = boardStep?.steps ?? dice[0];
     return `Saca una ficha de la cárcel y mueve la ficha marcada ${steps} casillas hacia adelante.`;
   }
   if (actionKind === 'MOVE_SPLIT') {
@@ -433,9 +435,16 @@ export function DiceControls({
         )}
 
         {isRecVisible && recommendation && (
-          <p className={styles.recommendation}>
-            {summarizeRecommendation(recommendation, inJailCount)}
-          </p>
+          <div className={styles.recommendation}>
+            <p className={styles.recommendationAction}>
+              {summarizeRecommendation(recommendation, inJailCount)}
+            </p>
+            {recommendation.justification.trim() && (
+              <p className={styles.recommendationReason}>
+                Por qué: {formatFriendlyJustification(recommendation.justification)}
+              </p>
+            )}
+          </div>
         )}
 
         {!isConnected && (

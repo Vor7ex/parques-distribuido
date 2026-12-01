@@ -385,7 +385,7 @@ def test_parques_server_serve_forever_handles_sigterm() -> None:
     )
 
     prev_sigterm = signal.getsignal(signal.SIGTERM)
-    timer = threading.Timer(0.05, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    timer = threading.Timer(0.05, lambda: signal.raise_signal(signal.SIGTERM))
     timer.daemon = True
     timer.start()
     try:

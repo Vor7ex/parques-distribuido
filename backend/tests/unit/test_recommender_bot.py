@@ -346,7 +346,7 @@ def test_recommender_protects_threatened_token_onto_seguro() -> None:
 
 
 def test_recommender_handles_jail_exit_three_in_jail_and_one_or_two_in_jail() -> None:
-    """Handles FR-005 jail choices: EXIT_ALL when 3 in jail; EXIT_ONE_AND_MOVE when 1-2 achieves capture/meta."""
+    """With 2-3 tokens in jail recommender picks EXIT_ALL; with 1 in jail + onboard it picks EXIT_ONE_AND_MOVE."""
     graph, room_three_jailed = _make_room_with_tokens(
         [
             ("p1", "Ana", PlayerColor.RED, False, [None, None, None, "TRACK_18"]),
@@ -363,7 +363,7 @@ def test_recommender_handles_jail_exit_three_in_jail_and_one_or_two_in_jail() ->
     assert len(rec_three.moves) == 3
     assert all(step.to_node == "TRACK_00" for step in rec_three.moves)
 
-    # With 2 tokens in jail and 1 token on HOME_RED_3, EXIT_ONE_AND_MOVE reaches META!
+    # With 2 tokens in jail and 2 onboard, only EXIT_ALL applies under Regla #3.
     _, room_two_jailed = _make_room_with_tokens(
         [
             ("p1", "Ana", PlayerColor.RED, False, [None, None, "HOME_RED_3", "TRACK_10"]),
@@ -372,11 +372,24 @@ def test_recommender_handles_jail_exit_three_in_jail_and_one_or_two_in_jail() ->
         pending_dice=(4, 4),
     )
     rec_two = recommender.recommend(room_two_jailed, "p1")
-
     assert rec_two is not None
-    assert rec_two.action_kind == "JAIL_EXIT_ONE_AND_MOVE"
-    assert any(step.to_node == "TRACK_00" for step in rec_two.moves)
-    assert any(step.token_id == 2 and step.to_node == "META" for step in rec_two.moves)
+    assert rec_two.action_kind == "JAIL_EXIT_ALL"
+    assert len(rec_two.moves) == 2
+
+    # With 1 token in jail and token 2 on HOME_RED_3, EXIT_ONE_AND_MOVE reaches META!
+    _, room_one_jailed = _make_room_with_tokens(
+        [
+            ("p1", "Ana", PlayerColor.RED, False, [None, "TRACK_05", "HOME_RED_3", "TRACK_10"]),
+            ("p2", "Luis", PlayerColor.YELLOW, False, ["TRACK_45", None, None, None]),
+        ],
+        pending_dice=(4, 4),
+    )
+    rec_one = recommender.recommend(room_one_jailed, "p1")
+
+    assert rec_one is not None
+    assert rec_one.action_kind == "JAIL_EXIT_ONE_AND_MOVE"
+    assert any(step.to_node == "TRACK_00" for step in rec_one.moves)
+    assert any(step.token_id == 2 and step.to_node == "META" for step in rec_one.moves)
 
 
 def test_recommender_supports_split_single_die_crown_and_no_legal_moves() -> None:
@@ -964,9 +977,11 @@ def test_bot_handles_three_consecutive_pairs_crown_autonomously() -> None:
         1, 2,  # Ana jail attempt 1
         1, 3,  # Ana jail attempt 2
         1, 4,  # Ana jail attempt 3 -> passes
-        2, 2,  # Bot pair 1 -> auto-exit all 4
-        3, 3,  # Bot pair 2 -> move
-        4, 4,  # Bot pair 3 -> WAIT_CROWN_CHOICE -> autonomous CROWN
+        2, 2,  # Bot opening pair -> auto-exit all 4 (consecutive_pairs=0)
+        3, 3,  # Bot pair 1 -> move
+        4, 4,  # Bot pair 2 -> move
+        5, 5,  # Bot pair 3 -> WAIT_CROWN_CHOICE -> autonomous CROWN (retains turn)
+        1, 2,  # Bot non-pair -> moves and passes turn to Ana!
     ]
     dispatcher, _auth, room_service, match_service, ch1, _ch2, _ch3 = _setup_us4_stack(
         dice_seq, bot_delay_seconds=0.0
@@ -1086,9 +1101,10 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
     dice_seq = [
         6, 5,  # Ana initial -> wins
         2, 1,  # Luis initial
-        2, 2,  # Ana pair 1 -> auto-exit all 4, retains turn
-        3, 3,  # Ana pair 2 -> moves tokens
-        4, 4,  # Ana pair 3 -> WAIT_CROWN_CHOICE (pending_dice=None) -> unicast CROWN recommendation
+        2, 2,  # Ana opening pair -> auto-exit all 4 (consecutive_pairs=0)
+        3, 3,  # Ana pair 1 -> moves tokens
+        4, 4,  # Ana pair 2 -> moves tokens
+        5, 5,  # Ana pair 3 -> WAIT_CROWN_CHOICE -> unicast CROWN recommendation
     ]
     dispatcher, _auth, room_service, match_service, ch1, ch2, _ch3 = _setup_us4_stack(
         dice_seq, bot_delay_seconds=0.0, use_bots=False
@@ -1184,7 +1200,7 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
                 "payload": {},
             },
         )
-        # Pair 2: regular roll -> follow recommended move.
+        # Pair 1 after opening exit: regular roll -> follow recommended move.
         dispatcher.dispatch(
             "sock-1",
             {
@@ -1212,6 +1228,34 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
             },
         )
 
+        # Pair 2: regular roll -> follow recommended move.
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r2b",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        rec_pair2b = [m for m in ch1.sent if m["event"] == "match.move_recommendation"][-1]
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m2b",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {
+                    "moves": [
+                        {"token_id": s["token_id"], "to_node_id": s["to_node_id"]}
+                        for s in rec_pair2b["payload"]["suggested_moves"]
+                    ]
+                },
+            },
+        )
+
         # Pair 3: enters WAIT_CROWN_CHOICE and emits unicast CROWN recommendation only to Ana.
         dispatcher.dispatch(
             "sock-1",
@@ -1233,7 +1277,7 @@ def test_match_service_emits_unicast_crown_recommendation_on_human_third_pair() 
         ]
         assert len(ana_crown_recs) == 1
         assert ana_crown_recs[0]["delivery"] == "unicast"
-        assert ana_crown_recs[0]["payload"]["dice"] == [4, 4]
+        assert ana_crown_recs[0]["payload"]["dice"] == [5, 5]
         assert ana_crown_recs[0]["payload"]["suggested_moves"][0]["to_node_id"] == "META"
         assert [m for m in ch2.sent if m["event"] == "match.move_recommendation"] == []
     finally:

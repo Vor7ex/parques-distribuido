@@ -169,7 +169,7 @@ class SQLiteUserRepository(_SQLiteBase, UserRepository):
                 if existing is not None:
                     raise DomainError(
                         ErrorCode.USERNAME_TAKEN,
-                        "Username is already taken.",
+                        "Ese nombre de usuario ya está en uso.",
                     )
                 conn.execute(
                     """
@@ -195,7 +195,7 @@ class SQLiteUserRepository(_SQLiteBase, UserRepository):
             ):
                 raise DomainError(
                     ErrorCode.USERNAME_TAKEN,
-                    "Username is already taken.",
+                    "Ese nombre de usuario ya está en uso.",
                 ) from exc
             raise
         return account

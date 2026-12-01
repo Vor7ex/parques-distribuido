@@ -582,7 +582,7 @@ def test_dispatcher_logs_outgoing_envelope_error_separately_from_client_payload_
     OUTGOING_VALIDATOR.validate(err)
     assert err["event"] == "server.error"
     assert err["request_id"] == "req-out-err"
-    assert "Internal server error" in err["payload"]["message"]
+    assert "Error interno del servidor" in err["payload"]["message"]
     assert any(
         "outgoing envelope" in rec.message.lower()
         for rec in caplog.records

@@ -283,7 +283,7 @@ class EventDispatcher:
             if handler is None:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    f"No handler registered for event '{validated_event}'.",
+                    f"No hay manejador registrado para el evento '{validated_event}'.",
                     related_event=validated_event,
                 )
 
@@ -310,7 +310,7 @@ class EventDispatcher:
             self.send_error(
                 socket_id,
                 ErrorCode.INVALID_PAYLOAD,
-                "Invalid event envelope or payload.",
+                "Formato o datos de evento inválidos.",
                 related_event=event_name,
                 request_id=request_id,
             )
@@ -318,7 +318,7 @@ class EventDispatcher:
             self.send_error(
                 socket_id,
                 ErrorCode.INVALID_PAYLOAD,
-                "Internal server error while processing request.",
+                "Error interno del servidor al procesar la solicitud.",
                 related_event=event_name,
                 request_id=request_id,
             )
@@ -331,7 +331,7 @@ class EventDispatcher:
             self.send_error(
                 socket_id,
                 ErrorCode.INVALID_PAYLOAD,
-                "Internal server error while processing request.",
+                "Error interno del servidor al procesar la solicitud.",
                 related_event=event_name,
                 request_id=request_id,
             )
@@ -342,7 +342,7 @@ def _require_current_session(disp: EventDispatcher) -> ClientSession:
     if session is None:
         raise DomainError(
             ErrorCode.UNAUTHENTICATED,
-            "Authentication required.",
+            "Debes iniciar sesión para continuar.",
         )
     return session
 

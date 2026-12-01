@@ -48,12 +48,12 @@ class MemoryUserRepository(UserRepository):
             if key in self._id_by_username:
                 raise DomainError(
                     ErrorCode.USERNAME_TAKEN,
-                    "Username is already taken.",
+                    "Ese nombre de usuario ya está en uso.",
                 )
             if account.user_id in self._users_by_id:
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "Player account identifier already exists.",
+                    "El identificador de cuenta ya existe.",
                 )
             stored = replace(account)
             self._users_by_id[stored.user_id] = stored

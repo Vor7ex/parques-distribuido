@@ -42,14 +42,14 @@ class StatsService:
             if target_account is None:
                 raise DomainError(
                     ErrorCode.USER_NOT_FOUND,
-                    "Player account not found.",
+                    "No se encontró la cuenta del jugador.",
                     related_event="stats.query",
                 )
         else:
             if not isinstance(target_username, str) or not target_username.strip():
                 raise DomainError(
                     ErrorCode.INVALID_PAYLOAD,
-                    "target_username must be a non-empty string.",
+                    "El nombre de usuario consultado no puede estar vacío.",
                     related_event="stats.query",
                 )
             clean_target = target_username.strip()
@@ -57,7 +57,7 @@ class StatsService:
             if target_account is None:
                 raise DomainError(
                     ErrorCode.USER_NOT_FOUND,
-                    f"Player '{clean_target}' was not found.",
+                    f"El jugador '{clean_target}' no existe.",
                     related_event="stats.query",
                 )
 

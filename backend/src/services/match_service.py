@@ -337,7 +337,16 @@ class MatchService:
             outcome = self._rules.roll_dice(room, participant_id)
             actor = room.find_participant(participant_id)
             assert actor is not None
-            notice = f"{actor.display_name} lanzó ({outcome.dice[0]}-{outcome.dice[1]})."
+            if len(outcome.dice) == 1:
+                die = outcome.dice[0]
+                if not outcome.has_legal_moves:
+                    notice = f"{actor.display_name} sacó un {die} y se pasa de la meta."
+                else:
+                    notice = f"{actor.display_name} sacó un {die}."
+            else:
+                notice = (
+                    f"{actor.display_name} lanzó ({outcome.dice[0]}-{outcome.dice[1]})."
+                )
             self._dispatcher.send_broadcast(
                 event="match.dice_rolled",
                 payload={
@@ -355,6 +364,19 @@ class MatchService:
             )
 
             if outcome.auto_exited_tokens:
+                if outcome.auto_exit_captures:
+                    self._captures_by_participant[outcome.participant_id] = (
+                        self._captures_by_participant.get(outcome.participant_id, 0)
+                        + len(outcome.auto_exit_captures)
+                    )
+                    exit_notice = (
+                        f"¡{actor.display_name} salió de la cárcel y capturó "
+                        f"{len(outcome.auto_exit_captures)} ficha(s) rival(es) en su salida!"
+                    )
+                else:
+                    exit_notice = (
+                        f"{actor.display_name} sacó sus fichas de la cárcel con pares."
+                    )
                 self._dispatcher.send_broadcast(
                     event="match.board_updated",
                     payload={
@@ -362,9 +384,9 @@ class MatchService:
                         "is_bot": outcome.is_bot,
                         "action_kind": "JAIL_EXIT_ALL",
                         "moved_tokens": outcome.auto_exited_tokens,
-                        "captures": [],
+                        "captures": outcome.auto_exit_captures,
                         "tokens_snapshot": self._tokens_snapshot(room),
-                        "notice_text": f"{actor.display_name} sacó sus 4 fichas de la cárcel con pares.",
+                        "notice_text": exit_notice,
                     },
                     request_id=request_id,
                 )
@@ -396,7 +418,7 @@ class MatchService:
         room: GameRoom,
         actor: Participant,
         *,
-        dice: tuple[int, int],
+        dice: tuple[int, ...],
         request_id: str | None,
     ) -> None:
         rec = self._recommender.recommend(room, actor.participant_id, dice=dice)
@@ -727,22 +749,22 @@ class MatchService:
             request_id=None,
         )
 
-        if not remaining_active:
-            self._reset_active_timers_locked()
-            self._unlock_room_after_match_locked(room)
-            self._dispatcher.send_broadcast(
-                event="room.state_updated",
-                payload=self._room_service.state_payload(),
-                request_id=None,
-            )
-            return
-
         if len(remaining_active) == 1:
             self._reset_active_timers_locked()
             self._complete_match_locked(
                 room,
                 winner_participant_id=remaining_active[0].participant_id,
                 finish_reason="DEFAULT_DISCONNECT",
+                request_id=None,
+            )
+            return
+
+        if not remaining_active or not any(not p.is_bot for p in remaining_active):
+            self._reset_active_timers_locked()
+            self._unlock_room_after_match_locked(room)
+            self._dispatcher.send_broadcast(
+                event="room.state_updated",
+                payload=self._room_service.state_payload(),
                 request_id=None,
             )
             return

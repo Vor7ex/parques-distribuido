@@ -356,9 +356,11 @@ def test_match_service_executes_dice_jail_move_captures_and_crown_via_dispatcher
     dice = [
         6, 5,  # u1 initial -> 11 (wins first turn)
         1, 2,  # u2 initial -> 3
-        3, 3,  # u1 turn 1: 4 in jail + pair -> auto exit all 4 to TRACK_00
-        2, 2,  # u1 turn 1 pair 2: move token 0 to TRACK_04
-        4, 4,  # u1 turn 1 pair 3 -> WAIT_CROWN_CHOICE -> crown token 1 to META
+        3, 3,  # u1 opening pair: 4 in jail -> auto exit all 4 to TRACK_00 (consecutive_pairs=0)
+        1, 1,  # u1 pair 1: move token 0 to TRACK_02
+        1, 1,  # u1 pair 2: move token 0 to TRACK_04
+        4, 4,  # u1 pair 3 -> WAIT_CROWN_CHOICE -> crown token 1 (retains turn)
+        1, 2,  # u1 non-pair: move token 2 to TRACK_03 -> turn to u2
         5, 5,  # u2 turn 2: 4 in jail + pair -> auto exit all 4 to TRACK_17
         1, 2,  # u2 turn 2: move token 0 to TRACK_20
         6, 6,  # u1 turn 3 (0 in jail, pair 1): move token 0 from TRACK_04 to TRACK_16
@@ -423,7 +425,7 @@ def test_match_service_executes_dice_jail_move_captures_and_crown_via_dispatcher
         assert ch1.sent[-1]["event"] == "match.turn_changed"
         assert ch1.sent[-1]["payload"]["reason"] == "PAIRS_RETAIN"
 
-        # u1 roll 2: [2, 2] -> move token 0 to TRACK_04
+        # u1 roll 2: [1, 1] -> move token 0 to TRACK_02 (pair 1)
         dispatcher.dispatch(
             "sock-1",
             {
@@ -441,11 +443,33 @@ def test_match_service_executes_dice_jail_move_captures_and_crown_via_dispatcher
                 "request_id": "m2",
                 "session_token": tok1,
                 "room_id": "global",
+                "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_02"}]},
+            },
+        )
+
+        # u1 roll 3: [1, 1] -> move token 0 to TRACK_04 (pair 2)
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r2b",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m2b",
+                "session_token": tok1,
+                "room_id": "global",
                 "payload": {"moves": [{"token_id": 0, "to_node_id": "TRACK_04"}]},
             },
         )
 
-        # u1 roll 3: [4, 4] -> 3rd consecutive pair -> WAIT_CROWN_CHOICE -> crown token 1
+        # u1 roll 4: [4, 4] -> 3rd consecutive pair -> WAIT_CROWN_CHOICE -> crown token 1 (retains turn)
         dispatcher.dispatch(
             "sock-1",
             {
@@ -469,6 +493,31 @@ def test_match_service_executes_dice_jail_move_captures_and_crown_via_dispatcher
         )
         crown_board = next(m for m in reversed(ch1.sent) if m["event"] == "match.board_updated")
         assert crown_board["payload"]["action_kind"] == "CROWN"
+        assert ch1.sent[-1]["event"] == "match.turn_changed"
+        assert ch1.sent[-1]["payload"]["reason"] == "PAIRS_RETAIN"
+        assert ch1.sent[-1]["payload"]["active_color"] == "RED"
+
+        # u1 roll 5: [1, 2] -> move token 2 to TRACK_03 -> passes turn to YELLOW
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.roll_dice",
+                "request_id": "r3b",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "match.move_token",
+                "request_id": "m3b",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"moves": [{"token_id": 2, "to_node_id": "TRACK_03"}]},
+            },
+        )
         assert ch1.sent[-1]["event"] == "match.turn_changed"
         assert ch1.sent[-1]["payload"]["active_color"] == "YELLOW"
 
@@ -607,7 +656,7 @@ def test_winning_with_four_tokens_persists_match_stats_and_unlocks_room() -> Non
     dice = [
         6, 5,  # u1 initial -> 11
         1, 2,  # u2 initial -> 3
-        1, 2,  # u1 moves last token HOME_RED_4 -> META!
+        3,  # u1 single-die endgame roll: HOME_RED_4 -> META!
     ]
     (
         dispatcher,
@@ -1326,5 +1375,79 @@ def test_register_us2_before_us1_preserves_logout_hook_for_active_match() -> Non
         fin = next(m for m in ch1.sent if m["event"] == "match.finished")
         assert fin["payload"]["winner_participant_id"] == u1
         assert fin["payload"]["finish_reason"] == "DEFAULT_DISCONNECT"
+    finally:
+        match_service.shutdown()
+
+
+def test_last_human_disconnect_with_multiple_bots_unlocks_room_immediately() -> None:
+    """When the only human disconnects from a match with 2+ Bots, the room unlocks to WAITING cleanly."""
+    (
+        dispatcher,
+        _auth,
+        room_service,
+        match_service,
+        _urepo,
+        _mrepo,
+        ch1,
+        _ch2,
+        _ch3,
+    ) = _setup_stack([6, 5, 1, 2, 2, 1])
+
+    try:
+        u1, tok1 = _register_and_login(dispatcher, ch1, "sock-1", "Vortex_H")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.join",
+                "request_id": "j1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.select_color",
+                "request_id": "c1",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {"color": "GREEN"},
+            },
+        )
+        room_service.add_bot(u1, color="RED")
+        room_service.add_bot(u1, color="BLUE")
+
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "room.start_match",
+                "request_id": "start-bots",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {},
+            },
+        )
+        sync_req = next(m for m in reversed(ch1.sent) if m["event"] == "time.sync_request")
+        dispatcher.dispatch(
+            "sock-1",
+            {
+                "event": "time.sync_client_time",
+                "request_id": "sync-bots",
+                "session_token": tok1,
+                "room_id": "global",
+                "payload": {
+                    "sync_id": sync_req["payload"]["sync_id"],
+                    "client_time_ms": sync_req["payload"]["server_t0_ms"],
+                },
+            },
+        )
+
+        # Last human abruptly disconnects -> 0 humans left -> room must unlock immediately
+        dispatcher.handle_disconnect("sock-1")
+
+        assert room_service.room.status is RoomStatus.WAITING
+        assert room_service.room.participants == []
+        assert room_service.room.match_id is None
     finally:
         match_service.shutdown()
