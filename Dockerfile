@@ -4,6 +4,7 @@ WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY specs/001-parques-distribuido/contracts/events.schema.json /app/specs/001-parques-distribuido/contracts/events.schema.json
 RUN npm run build
 
 
