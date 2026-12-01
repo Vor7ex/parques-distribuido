@@ -292,6 +292,40 @@ export function createMockEngine(
     return captures;
   };
 
+  const applyJailExitCaptures = (
+    actorId: string,
+    salidaNodeId: NodeId,
+  ): CaptureRecord[] => {
+    const captures: CaptureRecord[] = [];
+    for (const participant of room.participants) {
+      if (
+        participant.participantId === actorId ||
+        participant.connectionStatus !== 'CONNECTED'
+      ) {
+        continue;
+      }
+      for (const token of participant.tokens) {
+        if (token.nodeId === salidaNodeId) {
+          const jailNode = `JAIL_${token.color}` as NodeId;
+          captures.push({
+            victim_participant_id: participant.participantId,
+            victim_token_id: token.tokenId,
+            victim_color: token.color,
+            sent_from_node_id: token.nodeId,
+            sent_to_node_id: jailNode,
+          });
+          token.nodeId = jailNode;
+          token.stepsFromSalida = -1;
+        }
+      }
+    }
+    const actor = room.participants.find((p) => p.participantId === actorId);
+    if (actor) {
+      actor.capturesMade += captures.length;
+    }
+    return captures;
+  };
+
   const advanceTurn = (
     reason: 'NORMAL' | 'PAIRS_RETAIN' | 'NO_LEGAL_MOVES',
     requestId?: string | null,
@@ -483,8 +517,18 @@ export function createMockEngine(
 
     if (isPair && inJail.length >= 1 && inJail.length <= 4) {
       const salida = SALIDA_NODE[color];
+      const rivalCountOnSalida = room.participants
+        .filter(
+          (p) =>
+            p.participantId !== participant.participantId &&
+            p.connectionStatus === 'CONNECTED',
+        )
+        .flatMap((p) => p.tokens)
+        .filter((t) => t.nodeId === salida).length;
+      const salidaCaptureBonus = rivalCountOnSalida > 0 ? 100 * rivalCountOnSalida : 0;
+
       consider(
-        inJail.length >= 2 ? 110 : 80,
+        (inJail.length >= 2 ? 110 : 80) + salidaCaptureBonus,
         'JAIL_EXIT_ALL',
         inJail.slice(0, 3).map((t) => ({
           token_id: t.tokenId,
@@ -492,9 +536,11 @@ export function createMockEngine(
           to_node_id: salida,
           steps: 0,
         })),
-        inJail.length === 4
-          ? 'Saca tus fichas de la cárcel para empezar y conserva el turno.'
-          : 'Saca tus fichas de la cárcel y conserva el turno.',
+        salidaCaptureBonus > 0
+          ? `¡Saca tus fichas de la cárcel y captura ${rivalCountOnSalida} ficha(s) rival(es) en tu salida!`
+          : inJail.length === 4
+            ? 'Saca tus fichas de la cárcel para empezar y conserva el turno.'
+            : 'Saca tus fichas de la cárcel y conserva el turno.',
       );
 
       if (inJail.length <= 2) {
@@ -504,7 +550,7 @@ export function createMockEngine(
             continue;
           }
           consider(
-            70 + scoreSingleMove(participant.participantId, token, target, d1),
+            70 + scoreSingleMove(participant.participantId, token, target, d1) + salidaCaptureBonus,
             'JAIL_EXIT_ONE_AND_MOVE',
             [
               {
@@ -514,7 +560,9 @@ export function createMockEngine(
                 steps: d1,
               },
             ],
-            `Saca una ficha de la cárcel y mueve la ficha marcada ${d1} casillas hacia adelante.`,
+            salidaCaptureBonus > 0
+              ? `Saca una ficha capturando rival en tu salida y avanza ${d1} casillas con otra ficha.`
+              : `Saca una ficha de la cárcel y mueve la ficha marcada ${d1} casillas hacia adelante.`,
           );
         }
       }
@@ -1232,10 +1280,36 @@ export function createMockEngine(
       const dice = rollDice();
       const isPair = dice[0] === dice[1];
       const inJail = participant.tokens.filter((t) => t.stepsFromSalida === -1);
+      const onBoard = participant.tokens.filter(
+        (t) => t.stepsFromSalida >= 0 && t.nodeId !== 'META',
+      );
+      const allInJail = inJail.length > 0 && onBoard.length === 0;
 
-      if (inJail.length === 4) {
+      if (allInJail) {
         if (isPair) {
           room.consecutivePairs += 1;
+          if (room.consecutivePairs >= 3) {
+            room.turnPhase = 'WAIT_CROWN_CHOICE';
+            emit({
+              event: 'match.dice_rolled',
+              delivery: 'broadcast',
+              timestamp_ms: now(),
+              room_id: 'global',
+              request_id: envelope.request_id ?? null,
+              payload: {
+                participant_id: participant.participantId,
+                is_bot: participant.isBot,
+                dice,
+                is_pair: true,
+                consecutive_pairs: 3,
+                jail_attempts_left: room.jailAttemptsLeft,
+                has_legal_moves: true,
+                turn_phase: 'WAIT_CROWN_CHOICE',
+                notice_text: `${participant.displayName} logró 3 pares seguidos y puede coronar una ficha.`,
+              },
+            });
+            return;
+          }
           room.pendingDice = dice;
           room.turnPhase = 'WAIT_ACTION';
           const salida = SALIDA_NODE[participant.color];
@@ -1274,7 +1348,9 @@ export function createMockEngine(
                 steps: 0,
               })),
               justification:
-                'Saca tus fichas de la cárcel para empezar y conserva el turno.',
+                inJail.length > 1
+                  ? 'Saca tus fichas de la cárcel para empezar y conserva el turno.'
+                  : 'Saca tu ficha de la cárcel y conserva el turno.',
             },
           });
           return;
@@ -1598,6 +1674,10 @@ export function createMockEngine(
             steps_from_salida: 0,
           };
         });
+        const captures = applyJailExitCaptures(
+          participant.participantId,
+          salida,
+        );
         emit({
           event: 'match.board_updated',
           delivery: 'broadcast',
@@ -1609,9 +1689,12 @@ export function createMockEngine(
             is_bot: participant.isBot,
             action_kind: 'JAIL_EXIT_ALL',
             moved_tokens: movedTokens,
-            captures: [],
+            captures,
             tokens_snapshot: buildTokensSnapshot(),
-            notice_text: `${participant.displayName} sacó ${movedTokens.length} ficha(s) a salida.`,
+            notice_text:
+              captures.length > 0
+                ? `¡${participant.displayName} salió de la cárcel y capturó ${captures.length} ficha(s) rival(es) en su salida!`
+                : `${participant.displayName} sacó ${movedTokens.length} ficha(s) a salida.`,
           },
         });
         advanceTurn('PAIRS_RETAIN', null);
@@ -1654,10 +1737,15 @@ export function createMockEngine(
       const movedFrom = moveToken.nodeId;
       moveToken.nodeId = moveIntent.to_node_id;
       moveToken.stepsFromSalida += dieValue;
-      const captures = applyCaptures(
+      const jailCaptures = applyJailExitCaptures(
+        participant.participantId,
+        salida,
+      );
+      const moveCaptures = applyCaptures(
         participant.participantId,
         moveIntent.to_node_id,
       );
+      const captures = [...jailCaptures, ...moveCaptures];
 
       emit({
         event: 'match.board_updated',
@@ -1757,7 +1845,8 @@ export function createMockEngine(
         finishMatch(participant, 'FOUR_TOKENS_META', null);
         return;
       }
-      advanceTurn('NORMAL', null);
+      room.consecutivePairs = 0;
+      advanceTurn('PAIRS_RETAIN', null);
     }
   };
 

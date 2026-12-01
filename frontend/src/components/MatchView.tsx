@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SALIDA_NODE } from '../contracts/boardRules';
 import type {
   MoveIntent,
@@ -280,6 +280,8 @@ export function MatchView() {
   const [shownRecommendationId, setShownRecommendationId] = useState<
     string | null
   >(null);
+  const [isMoveStaged, setIsMoveStaged] = useState(false);
+  const resetStagedRef = useRef<(() => void) | null>(null);
 
   const derived = resolveMatchDerivedState(state);
   const isRecommendationVisible = Boolean(
@@ -366,6 +368,8 @@ export function MatchView() {
           }
           onJailSingleMove={handleJailSingleMove}
           onCrownToken={handleCrownToken}
+          onStagedMoveChange={setIsMoveStaged}
+          resetStagedRef={resetStagedRef}
         />
         <div className={styles.sidebar}>
           <DiceControls
@@ -397,6 +401,8 @@ export function MatchView() {
             }
             onRollInitial={() => sendEvent('match.roll_initial', {})}
             onRollDice={() => sendEvent('match.roll_dice', {})}
+            isMoveStaged={isMoveStaged}
+            onCancelStagedMove={() => resetStagedRef.current?.()}
           />
           <TurnNoticesPanel notices={notices} />
         </div>

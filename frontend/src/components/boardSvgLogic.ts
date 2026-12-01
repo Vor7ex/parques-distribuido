@@ -579,6 +579,12 @@ export function resolveCommitOutcome(
     };
   }
   if (stagedMove) {
+    if (stagedMove.fromNodeId.startsWith('JAIL_')) {
+      return {
+        kind: 'JAIL_SINGLE',
+        move: { token_id: token.token_id, to_node_id: target.nodeId },
+      };
+    }
     return {
       kind: 'MOVE',
       moves: [

@@ -124,33 +124,6 @@
   pointer-events: none;
 }
 
-.stagedPill {
-  position: absolute;
-  left: 50%;
-  bottom: 0.9rem;
-  transform: translateX(-50%);
-  z-index: 4;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  max-width: calc(100% - 1.5rem);
-  padding: 0.42rem 0.7rem;
-  border: 2px solid var(--ink);
-  border-radius: var(--radius-md);
-  background-color: var(--status-warning-soft);
-  box-shadow:
-    inset 0 2px 0 rgb(255 255 255 / 70%),
-    0 3px 0 var(--surface-ledge);
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.stagedCancelBtn {
-  padding: 0.22rem 0.55rem;
-  font-size: 0.76rem;
-}
-
 .boardDie {
   position: absolute;
   width: 7.5%;

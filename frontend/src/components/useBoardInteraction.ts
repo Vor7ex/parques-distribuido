@@ -14,11 +14,13 @@ import type {
   TokenSnapshot,
   TurnPhase,
 } from '../contracts/events';
+import { SALIDA_NODE } from '../contracts/boardRules';
 import {
   advanceDragState,
   buildTokensByKeyMap,
   buildTokensByNodeMap,
   buildTurnKey,
+  canAnyOtherTokenAdvance,
   computeValidTargetsForToken,
   createDragStartState,
   extractRecommendedIds,
@@ -158,6 +160,15 @@ export function useBoardInteraction({
             t.participant_id === localParticipantId && t.steps_from_salida < 0,
         ).length
       : 0;
+  const onBoardCount =
+    localParticipantId !== null
+      ? tokens.filter(
+          (t) =>
+            t.participant_id === localParticipantId &&
+            t.steps_from_salida >= 0 &&
+            t.node_id !== 'META',
+        ).length
+      : 0;
   const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
   const canExitOneFromJail =
     isLocalTurn &&
@@ -197,12 +208,52 @@ export function useBoardInteraction({
 
   const handleJailTargetClick = () => {
     if (stagedMove && canExitOneFromJail) {
+      if (stagedMove.fromNodeId.startsWith('JAIL_')) {
+        resetInteraction();
+        return;
+      }
       resetInteraction();
       onJailSingleMove?.({
         token_id: stagedMove.tokenId,
         to_node_id: stagedMove.toNodeId,
       });
       return;
+    }
+    if (
+      !stagedMove &&
+      canExitOneFromJail &&
+      inJailCount === 1 &&
+      onBoardCount >= 1 &&
+      pendingDice
+    ) {
+      const jailedToken = tokens.find(
+        (t) =>
+          t.participant_id === localParticipantId &&
+          t.steps_from_salida < 0,
+      );
+      if (
+        jailedToken &&
+        canAnyOtherTokenAdvance(
+          tokens,
+          localParticipantId,
+          jailedToken.token_id,
+          pendingDice[1],
+        )
+      ) {
+        const salidaNodeId = SALIDA_NODE[jailedToken.color];
+        setInteraction({
+          turnKey,
+          selectedTokenId: null,
+          stagedMove: {
+            tokenId: jailedToken.token_id,
+            fromNodeId: jailedToken.node_id,
+            toNodeId: salidaNodeId,
+            usedSteps: pendingDice[0],
+            remainingDie: pendingDice[1],
+          },
+        });
+        return;
+      }
     }
     resetInteraction();
     onJailExitAll?.();

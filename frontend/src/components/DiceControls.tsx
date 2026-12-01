@@ -45,6 +45,8 @@ export interface DiceControlsProps {
   onJailExitAll?: () => void;
   onToggleJailSingleMove?: () => void;
   onCrownToken?: (tokenId: TokenId) => void;
+  isMoveStaged?: boolean;
+  onCancelStagedMove?: () => void;
 }
 
 function summarizeRecommendation(
@@ -225,6 +227,7 @@ function resolveDiceControlFlags(
   return {
     isLocalTurn,
     inJailCount,
+    onBoardCount,
     canExitAll,
     canExitOneAndMove: canExitAll && inJailCount <= 2 && onBoardCount >= 1,
     secondsLeft,
@@ -254,6 +257,8 @@ export function DiceControls({
   onToggleRecommendation,
   onRollInitial,
   onRollDice,
+  isMoveStaged = false,
+  onCancelStagedMove,
 }: DiceControlsProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [internalRecId, setInternalRecId] = useState<string | null>(null);
@@ -275,6 +280,7 @@ export function DiceControls({
   const {
     isLocalTurn,
     inJailCount,
+    onBoardCount,
     canExitAll,
     canExitOneAndMove,
     secondsLeft,
@@ -358,18 +364,30 @@ export function DiceControls({
           </p>
         )}
 
-        {(consecutivePairs > 0 || inJailCount === 4) && (
+        {(consecutivePairs > 0 || (inJailCount > 0 && onBoardCount === 0)) && (
           <div className={styles.metaRow}>
             {consecutivePairs > 0 && (
               <span className={styles.badge}>
                 {consecutivePairs} pares seguidos
               </span>
             )}
-            {inJailCount === 4 && (
+            {inJailCount > 0 && onBoardCount === 0 && (
               <span className={styles.badge}>
                 {jailAttemptsLeft} intentos restantes
               </span>
             )}
+          </div>
+        )}
+
+        {isMoveStaged && onCancelStagedMove && (
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={`tactile-btn tactile-btn--secondary ${styles.secondaryAction}`}
+              onClick={onCancelStagedMove}
+            >
+              Deshacer movimiento
+            </button>
           </div>
         )}
 

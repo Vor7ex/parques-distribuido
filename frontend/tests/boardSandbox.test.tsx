@@ -40,33 +40,25 @@ describe('components/BoardSandbox', () => {
     expect(validTargets.length).toBeGreaterThan(0);
     fireEvent.click(validTargets[0]!);
 
-    // 3er par consecutivo -> coronar ficha haciendo clic en la ficha sobre el tablero -> pasa turno a Luis
+    // 3er par consecutivo -> coronar ficha haciendo clic en la ficha sobre el tablero
     fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
     fireEvent.click(screen.getByRole('button', { name: /coronar ficha 1 rojo/i }));
 
-    expect(screen.getByText(/turno de luis/i)).toBeInTheDocument();
+    // Con la regla de 3 pares: Ana conserva el turno ("Tu turno") y el contador de pares se reinicia a 0
+    expect(screen.getByText(/tu turno/i)).toBeInTheDocument();
+    expect(screen.queryByText(/3 pares seguidos/i)).not.toBeInTheDocument();
 
-    // En modo "Rivales automáticos", Luis tira y luego libera sus 4 fichas por par forzado
-    act(() => {
-      vi.advanceTimersByTime(1750);
-    });
+    // 4to par (1er par del nuevo ciclo): Ana sigue jugando y vuelve a acumular pares
+    fireEvent.click(screen.getByRole('button', { name: /lanzar dados/i }));
     expect(screen.getByText(/1 pares seguidos/i)).toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(900);
-    });
-    expect(
-      container.querySelectorAll(
-        '[data-token-color="YELLOW"][data-token-node="TRACK_17"]',
-      ),
-    ).toHaveLength(4);
 
-    // Cambiar a "Control: los 4 colores" para controlar manualmente a Luis
+    // Cambiar a "Control: los 4 colores"
     fireEvent.click(
       screen.getByRole('button', { name: /control: rivales automáticos/i }),
     );
     expect(
-      screen.getByRole('button', { name: /lanzar dados/i }),
-    ).toBeEnabled();
+      screen.getByRole('button', { name: /control: los 4 colores/i }),
+    ).toBeInTheDocument();
 
     // Probar pantalla de victoria y regreso a sala
     fireEvent.click(screen.getByRole('button', { name: /victoria \(meta\)/i }));

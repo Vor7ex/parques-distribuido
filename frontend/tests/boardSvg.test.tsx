@@ -50,7 +50,7 @@ function makeFullJailTokens(): TokenSnapshot[] {
 
 function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
   const onMoveTokens = overrides.onMoveTokens ?? vi.fn();
-  const onJailExitAll = overrides.onJailExitAll;
+  const onJailExitAll = overrides.onJailExitAll ?? vi.fn();
   const onJailSingleMove = overrides.onJailSingleMove ?? vi.fn();
   const onCrownToken = overrides.onCrownToken ?? vi.fn();
 
@@ -105,6 +105,7 @@ function renderBoard(overrides: Partial<BoardSvgProps> = {}) {
     ...result,
     svg,
     onMoveTokens,
+    onJailExitAll,
     onJailSingleMove,
     onCrownToken,
   };
@@ -588,9 +589,7 @@ describe('components/BoardSvg (T035)', () => {
     // Simula el click posterior sobre el SVG tras soltar el arrastre
     fireEvent.click(svg!);
 
-    expect(
-      screen.getByText(/primer dado \(\+4\) aplicado/i),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/primer dado/i)).not.toBeInTheDocument();
 
     // El siguiente click sobre otra ficha no debe ser suprimido
     fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
@@ -656,5 +655,72 @@ describe('components/BoardSvg (T035)', () => {
 
     expect(greenBadge).toHaveAttribute('data-participant-color', 'GREEN');
     expect(greenBadge?.textContent).toContain('Mateo');
+  });
+
+  it('stages jail exit when clicking jail with 1 token in jail and active tokens on board, allowing EXIT_ONE_AND_MOVE with other token', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'TRACK_00', 0),
+    ];
+    const { container, onJailExitAll, onJailSingleMove } = renderBoard({
+      tokens,
+      activeColor: 'RED',
+      activeParticipantId: 'p-red',
+      localParticipantId: 'p-red',
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [4, 4],
+    });
+
+    const jailTarget = container.querySelector('[data-jail-exit-target="true"]');
+    expect(jailTarget).not.toBeNull();
+
+    // Clicking jail target with 1 token in jail and 1 token on board stages the jail exit!
+    fireEvent.click(jailTarget!);
+    expect(onJailExitAll).not.toHaveBeenCalled();
+
+    // The jailed token is now visually staged at TRACK_00 (Salida)
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-node'),
+    ).toBe('TRACK_00');
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).toBe('true');
+
+    // Click the other token (token 1 at TRACK_00) and move it with the remaining die (+4)
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    const targetCell = container.querySelector('[data-valid-target="true"][data-node-id="TRACK_04"]');
+    expect(targetCell).not.toBeNull();
+
+    fireEvent.click(targetCell!);
+    expect(onJailSingleMove).toHaveBeenCalledTimes(1);
+    expect(onJailSingleMove).toHaveBeenCalledWith({
+      token_id: 1,
+      to_node_id: 'TRACK_04',
+    });
+  });
+
+  it('concludes turn upon exiting when 2 or more tokens are in jail', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 1, 'JAIL_RED', -1),
+      makeToken('p-red', 'RED', 2, 'TRACK_00', 0),
+      makeToken('p-red', 'RED', 3, 'TRACK_02', 2),
+    ];
+    const { container, onJailExitAll, onJailSingleMove } = renderBoard({
+      tokens,
+      activeColor: 'RED',
+      activeParticipantId: 'p-red',
+      localParticipantId: 'p-red',
+      turnPhase: 'WAIT_ACTION',
+      pendingDice: [5, 5],
+    });
+
+    const jailTarget = container.querySelector('[data-jail-exit-target="true"]');
+    expect(jailTarget).not.toBeNull();
+
+    // With 2 or more tokens in jail, clicking jail concludes the turn by exiting all to salida
+    fireEvent.click(jailTarget!);
+    expect(onJailExitAll).toHaveBeenCalledTimes(1);
+    expect(onJailSingleMove).not.toHaveBeenCalled();
   });
 });

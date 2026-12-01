@@ -51,6 +51,8 @@ export interface BoardSvgProps {
   onJailExitAll?: () => void;
   onJailSingleMove?: (move: MoveIntent) => void;
   onCrownToken?: (tokenId: TokenId) => void;
+  onStagedMoveChange?: (isStaged: boolean) => void;
+  resetStagedRef?: React.MutableRefObject<(() => void) | null>;
 }
 
 function useBoardDiceState(
@@ -100,6 +102,8 @@ export function BoardSvg({
   onJailExitAll,
   onJailSingleMove,
   onCrownToken,
+  onStagedMoveChange,
+  resetStagedRef,
 }: BoardSvgProps) {
   useEffect(() => {
     preloadDiceSprites();
@@ -118,6 +122,16 @@ export function BoardSvg({
     onJailSingleMove,
     onCrownToken,
   });
+
+  useEffect(() => {
+    if (resetStagedRef) {
+      resetStagedRef.current = board.resetInteraction;
+    }
+  }, [board.resetInteraction, resetStagedRef]);
+
+  useEffect(() => {
+    onStagedMoveChange?.(board.stagedMove !== null);
+  }, [board.stagedMove, onStagedMoveChange]);
 
   const lastMoveFromIds = new Set<NodeId>(
     lastMovedTokens.map((m) => m.from_node_id),
@@ -208,6 +222,8 @@ export function BoardSvg({
       (t) => t.participant_id === localParticipantId && t.steps_from_salida < 0,
     );
   const isPair = Boolean(pendingDice && pendingDice[0] === pendingDice[1]);
+  const isJailExitStaged =
+    board.stagedMove?.fromNodeId.startsWith('JAIL_') ?? false;
   const jailExitNodeId: NodeId | null =
     board.isLocalTurn &&
     turnPhase === 'WAIT_ACTION' &&
@@ -215,6 +231,7 @@ export function BoardSvg({
     hasJailedLocalTokens &&
     jailSingleMoveDie == null &&
     activeColor &&
+    !isJailExitStaged &&
     (onJailExitAll || (board.stagedMove && onJailSingleMove))
       ? (`JAIL_${activeColor}` as NodeId)
       : null;
@@ -324,21 +341,6 @@ export function BoardSvg({
                 />
               );
             })}
-          </div>
-        )}
-        {board.stagedMove && (
-          <div className={styles.stagedPill} role="status">
-            <span>
-              Primer dado (+{board.stagedMove.usedSteps}) aplicado · Mueve otra
-              ficha {board.stagedMove.remainingDie} casillas
-            </span>
-            <button
-              type="button"
-              className={`tactile-btn tactile-btn--secondary ${styles.stagedCancelBtn}`}
-              onClick={board.resetInteraction}
-            >
-              Cancelar
-            </button>
           </div>
         )}
       </div>
