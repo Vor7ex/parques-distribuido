@@ -92,6 +92,7 @@ function AppContent() {
         onLogout={() => sendEvent('auth.logout', {})}
         isCompact={showMatchView}
       />
+      <div className={styles.navbarShadow} aria-hidden="true" />
       <div className={shellClassName}>
         <main className={mainClassName}>
           {!state.session ? (
