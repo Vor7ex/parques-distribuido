@@ -5,7 +5,7 @@ import {
   type BoardNodeLayout,
   type Point2D,
 } from '../contracts/boardLayout';
-import { advanceNode } from '../contracts/boardRules';
+import { advanceNode, hasFullTwoDiceMove } from '../contracts/boardRules';
 import type {
   DieValue,
   MoveIntent,
@@ -296,9 +296,22 @@ export function computeValidTargetsForToken(
     stepCandidates.push({ steps: d2, usesBothDice: false, remainingDie: d1 });
   }
 
-  // 3. Excepción "Exceso al entrar a META": si la suma se pasa y no hay otra ficha para mover,
-  // se permite usar un solo dado que no se pase
-  if (!canMoveSum && !canOtherMoveD1 && !canOtherMoveD2) {
+  // 3. Excepción "Exceso al entrar a META": si no existe ninguna jugada completa de 2 dados
+  // (ni MOVE_SUM ni MOVE_SPLIT), se permite usar un solo dado que no se pase
+  const onboardTokens =
+    tokens && localParticipantId
+      ? tokens
+          .filter(
+            (t) =>
+              t.participant_id === localParticipantId &&
+              t.steps_from_salida >= 0 &&
+              t.node_id !== 'META',
+          )
+          .map((t) => ({ id: t.token_id, nodeId: t.node_id, color: t.color }))
+      : [];
+  const hasAnyFullMove =
+    canMoveSum || hasFullTwoDiceMove(onboardTokens, d1, d2);
+  if (!hasAnyFullMove) {
     stepCandidates.push({ steps: d1, usesBothDice: false, remainingDie: null });
     if (d2 !== d1) {
       stepCandidates.push({

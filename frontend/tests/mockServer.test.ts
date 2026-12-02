@@ -1528,6 +1528,96 @@ describe('services/mockServer (T016)', () => {
     expect(overshootMove?.payload.moved_tokens[0].to_node_id).toBe('META');
   });
 
+  it('accepts MOVE_SINGLE near META with two onboard tokens only when no MOVE_SPLIT is possible', () => {
+    const { server, messages } = createTestHarness([
+      [6, 5],
+      [2, 1],
+      [3, 5],
+      [3, 5],
+    ]);
+
+    const loginUser = (username: string) => {
+      server.send(buildClientEnvelope('auth.register', { username, password: 'secret-password' }));
+      server.send(buildClientEnvelope('auth.login', { username, password: 'secret-password' }));
+      const auth = [...messages].reverse().find(
+        (m): m is Extract<ServerToClientEnvelope, { event: 'auth.authenticated' }> =>
+          m.event === 'auth.authenticated' && m.payload.username === username,
+      );
+      return auth!.payload.session_token;
+    };
+
+    const tokenAna = loginUser('ana');
+    const tokenLuis = loginUser('luis');
+
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'RED' }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('room.join', {}, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('room.select_color', { color: 'YELLOW' }, { sessionToken: tokenLuis }));
+
+    server.send(buildClientEnvelope('room.start_match', {}, { sessionToken: tokenAna }));
+    const syncReq = messages.find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'time.sync_request' }> =>
+        m.event === 'time.sync_request',
+    )!;
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('time.sync_client_time', { sync_id: syncReq.payload.sync_id, client_time_ms: syncReq.payload.server_t0_ms }, { sessionToken: tokenLuis }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenAna }));
+    server.send(buildClientEnvelope('match.roll_initial', {}, { sessionToken: tokenLuis }));
+
+    // 1) Token 0 at HOME_RED_4 (3 to META) and Token 1 at HOME_RED_3 (4 to META); roll [3, 5]
+    // Neither MOVE_SUM nor MOVE_SPLIT fits, so single die (+3) must succeed
+    const snap = server.getSnapshot();
+    snap.room.participants[0].tokens = [
+      { tokenId: 0, color: 'RED', nodeId: 'HOME_RED_4', stepsFromSalida: 68 },
+      { tokenId: 1, color: 'RED', nodeId: 'HOME_RED_3', stepsFromSalida: 67 },
+      { tokenId: 2, color: 'RED', nodeId: 'META', stepsFromSalida: 71 },
+      { tokenId: 3, color: 'RED', nodeId: 'META', stepsFromSalida: 71 },
+    ];
+    server.restoreSnapshot(snap);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'META' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    const singleMove = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'match.board_updated' }> =>
+        m.event === 'match.board_updated',
+    );
+    expect(singleMove?.payload.action_kind).toBe('MOVE_SINGLE');
+    expect(singleMove?.payload.moved_tokens[0].to_node_id).toBe('META');
+
+    // 2) Token 0 at HOME_RED_4 (3 to META) and Token 1 at HOME_RED_1 (6 to META); roll [3, 5]
+    // MOVE_SPLIT (token 0 +3, token 1 +5) IS possible, so single move must be rejected
+    const snap2 = server.getSnapshot();
+    snap2.room.participants[0].tokens = [
+      { tokenId: 0, color: 'RED', nodeId: 'HOME_RED_4', stepsFromSalida: 68 },
+      { tokenId: 1, color: 'RED', nodeId: 'HOME_RED_1', stepsFromSalida: 65 },
+      { tokenId: 2, color: 'RED', nodeId: 'META', stepsFromSalida: 71 },
+      { tokenId: 3, color: 'RED', nodeId: 'META', stepsFromSalida: 71 },
+    ];
+    snap2.room.activeTurnIndex = 0;
+    snap2.room.turnPhase = 'WAIT_ROLL';
+    server.restoreSnapshot(snap2);
+
+    server.send(buildClientEnvelope('match.roll_dice', {}, { sessionToken: tokenAna }));
+    server.send(
+      buildClientEnvelope(
+        'match.move_token',
+        { moves: [{ token_id: 0, to_node_id: 'META' }] },
+        { sessionToken: tokenAna },
+      ),
+    );
+    const errorEvent = [...messages].reverse().find(
+      (m): m is Extract<ServerToClientEnvelope, { event: 'server.error' }> =>
+        m.event === 'server.error',
+    );
+    expect(errorEvent?.payload.code).toBe('ILLEGAL_MOVE');
+  });
+
   it('does not count the first pair used to exit jail towards consecutive pairs to crown', () => {
     const { server, messages } = createTestHarness([
       [6, 5],

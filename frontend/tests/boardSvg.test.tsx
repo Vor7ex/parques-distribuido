@@ -769,4 +769,76 @@ describe('components/BoardSvg (T035)', () => {
     expect(onJailExitAll).toHaveBeenCalledTimes(1);
     expect(onJailSingleMove).not.toHaveBeenCalled();
   });
+
+  it('allows single-die selection for two tokens near META when neither MOVE_SUM nor MOVE_SPLIT fits', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'HOME_RED_4', 68),
+      makeToken('p-red', 'RED', 1, 'HOME_RED_3', 67),
+      makeToken('p-red', 'RED', 2, 'META', 71),
+      makeToken('p-red', 'RED', 3, 'META', 71),
+    ];
+    const { container, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+    });
+
+    // Token 0 (3 steps from META) should offer META (+3) and commit directly as MOVE_SINGLE
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    const targets0 = Array.from(
+      container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(targets0).toEqual(['META']);
+
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="META"]')!);
+    expect(onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'META' },
+    ]);
+
+    // Token 1 (4 steps from META) should also be selectable and offer HOME_RED_6 (+3)
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    const targets1 = Array.from(
+      container.querySelectorAll('[data-valid-target="true"]'),
+    ).map((el) => el.getAttribute('data-node-id'));
+    expect(targets1).toEqual(['HOME_RED_6']);
+
+    fireEvent.click(
+      container.querySelector('[data-valid-target="true"][data-node-id="HOME_RED_6"]')!,
+    );
+    expect(onMoveTokens).toHaveBeenCalledTimes(2);
+    expect(onMoveTokens).toHaveBeenLastCalledWith([
+      { token_id: 1, to_node_id: 'HOME_RED_6' },
+    ]);
+  });
+
+  it('still enforces two-dice split near META when the other token can absorb the second die', () => {
+    const tokens = [
+      makeToken('p-red', 'RED', 0, 'HOME_RED_4', 68),
+      makeToken('p-red', 'RED', 1, 'HOME_RED_1', 65),
+      makeToken('p-red', 'RED', 2, 'META', 71),
+      makeToken('p-red', 'RED', 3, 'META', 71),
+    ];
+    const { container, onMoveTokens } = renderBoard({
+      tokens,
+      pendingDice: [3, 5],
+    });
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-0"]')!);
+    fireEvent.click(container.querySelector('[data-valid-target="true"][data-node-id="META"]')!);
+
+    expect(onMoveTokens).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-token-key="p-red-0"]')?.getAttribute('data-token-staged'),
+    ).toBe('true');
+
+    fireEvent.click(container.querySelector('[data-token-key="p-red-1"]')!);
+    fireEvent.click(
+      container.querySelector('[data-valid-target="true"][data-node-id="HOME_RED_6"]')!,
+    );
+    expect(onMoveTokens).toHaveBeenCalledTimes(1);
+    expect(onMoveTokens).toHaveBeenCalledWith([
+      { token_id: 0, to_node_id: 'META' },
+      { token_id: 1, to_node_id: 'HOME_RED_6' },
+    ]);
+  });
 });

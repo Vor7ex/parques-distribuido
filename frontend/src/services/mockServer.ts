@@ -20,6 +20,7 @@ import type {
 import {
   advanceNode,
   COLOR_ORDER,
+  hasFullTwoDiceMove,
   isSafeNode,
   SALIDA_NODE,
 } from '../contracts/boardRules';
@@ -1763,15 +1764,14 @@ export function createMockEngine(
             d1 + d2,
           );
           const canMoveSum = destSum !== null;
-          const otherTokens = onBoardTokens.filter(
-            (o) => o.tokenId !== token.tokenId,
-          );
-          const canOtherMove = otherTokens.some(
-            (o) =>
-              advanceNode(o.nodeId, participant.color as PlayerColor, d1) !==
-                null ||
-              advanceNode(o.nodeId, participant.color as PlayerColor, d2) !==
-                null,
+          const hasFullMove = hasFullTwoDiceMove(
+            onBoardTokens.map((t) => ({
+              id: t.tokenId,
+              nodeId: t.nodeId,
+              color: t.color,
+            })),
+            d1,
+            d2,
           );
 
           if (canMoveSum && intent.to_node_id === destSum) {
@@ -1781,7 +1781,7 @@ export function createMockEngine(
               to: intent.to_node_id,
               steps: d1 + d2,
             });
-          } else if (!canMoveSum && !canOtherMove) {
+          } else if (!hasFullMove) {
             const candidateSteps = [d1, d2].find(
               (steps) =>
                 advanceNode(
