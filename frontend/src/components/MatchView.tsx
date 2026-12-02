@@ -342,14 +342,16 @@ export function MatchView() {
 
   return (
     <div className={styles.wrapper}>
-      <ConnectionAlerts
-        isConnected={isConnected}
-        serverErrorMessage={
-          lastError?.related_event === 'stats.query'
-            ? null
-            : (lastError?.message ?? null)
-        }
-      />
+      <div className={styles.alertsBar}>
+        <ConnectionAlerts
+          isConnected={isConnected}
+          serverErrorMessage={
+            lastError?.related_event === 'stats.query'
+              ? null
+              : (lastError?.message ?? null)
+          }
+        />
+      </div>
       <div className={styles.layout}>
         <div className={styles.boardSection}>
           <BoardSvg

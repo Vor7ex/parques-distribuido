@@ -19,9 +19,9 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: clamp(100px, 11vw, 135px);
-  min-width: 95px;
-  max-width: 135px;
+  width: clamp(120px, 12vw, 175px);
+  min-width: 115px;
+  max-width: 175px;
   flex-shrink: 0;
   padding: 0.5rem 0;
   align-items: flex-end;
@@ -32,18 +32,34 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: clamp(100px, 11vw, 135px);
-  min-width: 95px;
-  max-width: 135px;
+  width: clamp(120px, 12vw, 175px);
+  min-width: 115px;
+  max-width: 175px;
   flex-shrink: 0;
   padding: 0.5rem 0;
   align-items: flex-start;
   box-sizing: border-box;
 }
 
+.slotBlue {
+  grid-area: blue;
+}
+
+.slotYellow {
+  grid-area: yellow;
+}
+
+.slotGreen {
+  grid-area: green;
+}
+
+.slotRed {
+  grid-area: red;
+}
+
 .badgeSpacer {
   width: 100%;
-  max-width: 135px;
+  max-width: 175px;
   height: 52px;
   visibility: hidden;
 }
@@ -54,10 +70,8 @@
   gap: 0.45rem;
   width: fit-content;
   max-width: 100%;
-  height: 52px;
   min-height: 52px;
-  max-height: 52px;
-  padding: 0.35rem 0.5rem;
+  padding: 0.35rem 0.55rem;
   border-radius: var(--radius-md);
   border: 2px solid var(--ink);
   background-color: var(--bg-surface);
@@ -87,7 +101,7 @@
   flex-direction: column;
   gap: 0.2rem;
   min-width: 0;
-  flex: 1 1 0;
+  flex: 1 1 auto;
 }
 
 .playerBadgeRight .badgeBody {
@@ -118,8 +132,8 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  flex-wrap: nowrap;
-  height: 18px;
+  flex-wrap: wrap;
+  min-height: 18px;
 }
 
 .playerBadgeRight .badgeTags {
@@ -159,60 +173,12 @@
   color: var(--text-secondary);
 }
 
-@media (max-width: 900px) {
-  .boardArea {
-    flex-direction: column;
-    align-items: center;
-  }
-  .sideColumnLeft,
-  .sideColumnRight {
-    flex-direction: row;
-    width: 100%;
-    max-width: min(100%, 560px);
-    justify-content: space-between;
-    padding: 0.25rem 0;
-  }
-}
-
-.hudBanner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  padding: 0.75rem 0.95rem;
-  border: 2px solid var(--ink);
-  border-radius: var(--radius-md);
-  background-color: var(--status-warning-soft);
-  box-shadow:
-    inset 0 2px 0 rgb(255 255 255 / 70%),
-    0 3px 0 var(--surface-ledge);
-}
-
-.hudText {
-  margin: 0;
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.hudActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.hudButton {
-  padding: 0.42rem 0.8rem;
-  font-size: 0.84rem;
-}
-
 .boardFrame {
   position: relative;
+  grid-area: board;
   flex: 0 1 auto;
-  width: min(calc(100% - clamp(210px, 24vw, 290px)), calc(100dvh - 90px), 720px);
-  max-width: calc(100% - clamp(210px, 24vw, 290px));
+  width: min(calc(100% - clamp(264px, 26vw, 374px)), calc(100dvh - 90px), 720px);
+  max-width: calc(100% - clamp(264px, 26vw, 374px));
   aspect-ratio: 1 / 1;
   padding: 0.55rem;
   border: 2.5px solid var(--ink);
@@ -221,6 +187,107 @@
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 80%),
     0 5px 0 var(--surface-ledge);
+}
+
+@media (max-width: 1180px) {
+  .boardArea {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      'blue yellow'
+      'board board'
+      'green red';
+    align-items: center;
+    justify-items: stretch;
+    gap: 0.5rem 0.65rem;
+  }
+
+  .sideColumnLeft,
+  .sideColumnRight {
+    display: contents;
+  }
+
+  .badgeSpacer {
+    display: none;
+  }
+
+  .slotBlue,
+  .slotGreen {
+    justify-self: start;
+  }
+
+  .slotYellow,
+  .slotRed {
+    justify-self: end;
+  }
+
+  .playerBadgeRight {
+    flex-direction: row;
+    text-align: left;
+  }
+
+  .playerBadgeRight .badgeBody {
+    align-items: flex-start;
+  }
+
+  .playerBadgeRight .badgeTags {
+    justify-content: flex-start;
+  }
+
+  .slotYellow.playerBadge,
+  .slotRed.playerBadge {
+    flex-direction: row-reverse;
+    text-align: right;
+  }
+
+  .slotYellow .badgeBody,
+  .slotRed .badgeBody {
+    align-items: flex-end;
+  }
+
+  .slotYellow .badgeTags,
+  .slotRed .badgeTags {
+    justify-content: flex-end;
+  }
+
+  .boardFrame {
+    justify-self: center;
+    width: min(100%, calc(100dvh - 205px), 660px);
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 960px) {
+  .boardArea {
+    max-width: min(100%, 640px);
+    margin: 0 auto;
+  }
+
+  .boardFrame {
+    width: min(100%, calc(100dvh - 220px), 620px);
+  }
+}
+
+@media (max-width: 600px) {
+  .boardArea {
+    gap: 0.45rem 0.5rem;
+  }
+
+  .boardFrame {
+    width: min(100%, calc(100dvh - 210px), 600px);
+    padding: 0.35rem;
+    border-radius: var(--radius-md);
+  }
+
+  .playerBadge {
+    min-height: 44px;
+    padding: 0.28rem 0.42rem;
+    gap: 0.35rem;
+  }
+
+  .badgeName {
+    font-size: 0.8rem;
+  }
 }
 
 .boardSvg {

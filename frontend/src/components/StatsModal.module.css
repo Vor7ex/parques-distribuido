@@ -29,7 +29,8 @@
 .titleGroup {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
   min-width: 0;
 }
 
@@ -208,9 +209,10 @@
 .rowMain {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.45rem;
-  flex: 1;
-  min-width: 110px;
+  flex: 1 1 110px;
+  min-width: 0;
 }
 
 .rowName {
@@ -227,6 +229,7 @@
 .rowMeta {
   font-weight: 600;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .rowPct {
@@ -278,12 +281,13 @@
 
 .searchForm {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.55rem;
 }
 
 .searchInput {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
   padding: 0.58rem 0.85rem;
   border: 2px solid var(--ink);
@@ -291,7 +295,7 @@
   background-color: #ffffff;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.94rem;
+  font-size: 1rem;
   box-shadow: inset 0 2px 0 rgb(30 25 21 / 6%);
 }
 
@@ -306,12 +310,48 @@
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .playerLink:disabled {
   color: var(--text-primary);
   text-decoration: none;
   cursor: default;
+}
+
+@media (max-width: 560px) {
+  .overlay {
+    padding: 0.65rem;
+  }
+
+  .dialog {
+    max-height: 92dvh;
+  }
+
+  .header {
+    padding: 0.9rem 1rem;
+  }
+
+  .tabsWrap {
+    padding: 0.75rem 1rem 0;
+  }
+
+  .body {
+    padding: 1rem;
+    gap: 1rem;
+  }
+}
+
+@media (max-width: 440px) {
+  .tab {
+    padding: 0.45rem 0.4rem;
+    font-size: 0.8rem;
+  }
+
+  .searchForm button {
+    width: 100%;
+  }
 }
 
 .srOnly {

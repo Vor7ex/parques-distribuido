@@ -133,6 +133,7 @@
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .itemDisconnect {
@@ -152,6 +153,17 @@
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+@media (max-width: 600px) {
+  .panel {
+    padding: 0.6rem 0.8rem;
+  }
+
+  .listWrapper,
+  .list {
+    max-height: 180px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
