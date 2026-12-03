@@ -7,6 +7,8 @@
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  max-width: 100%;
   background-color: var(--bg-table);
   background-image:
     radial-gradient(circle at 50% 0%, rgb(255 252 244 / 0.85) 0%, transparent 55%),

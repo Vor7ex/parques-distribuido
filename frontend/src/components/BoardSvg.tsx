@@ -68,15 +68,22 @@ function ExternalPlayerBadge({
   activeParticipantId,
   localParticipantId,
   align = 'left',
+  slotClassName = '',
 }: {
   participant?: ParticipantInfo;
   fallbackColor: PlayerColor;
   activeParticipantId: string | null;
   localParticipantId: string | null;
   align?: 'left' | 'right';
+  slotClassName?: string;
 }) {
   if (!participant) {
-    return <div className={styles.badgeSpacer} aria-hidden="true" />;
+    return (
+      <div
+        className={`${styles.badgeSpacer} ${slotClassName}`.trim()}
+        aria-hidden="true"
+      />
+    );
   }
 
   const color = participant.color ?? fallbackColor;
@@ -107,7 +114,7 @@ function ExternalPlayerBadge({
         isRtl ? styles.playerBadgeRight : ''
       } ${
         isActive ? styles.playerBadgeActive : ''
-      } ${isDisconnected ? styles.playerBadgeOffline : ''}`}
+      } ${isDisconnected ? styles.playerBadgeOffline : ''} ${slotClassName}`.trim()}
       data-board-participant={participant.participant_id}
       data-participant-color={color}
       data-active-turn={isActive ? 'true' : undefined}
@@ -375,6 +382,7 @@ export function BoardSvg({
             activeParticipantId={activeParticipantId}
             localParticipantId={localParticipantId}
             align="right"
+            slotClassName={styles.slotBlue}
           />
           <ExternalPlayerBadge
             participant={participantsByColor.GREEN}
@@ -382,6 +390,7 @@ export function BoardSvg({
             activeParticipantId={activeParticipantId}
             localParticipantId={localParticipantId}
             align="right"
+            slotClassName={styles.slotGreen}
           />
         </div>
 
@@ -505,6 +514,7 @@ export function BoardSvg({
             activeParticipantId={activeParticipantId}
             localParticipantId={localParticipantId}
             align="left"
+            slotClassName={styles.slotYellow}
           />
           <ExternalPlayerBadge
             participant={participantsByColor.RED}
@@ -512,6 +522,7 @@ export function BoardSvg({
             activeParticipantId={activeParticipantId}
             localParticipantId={localParticipantId}
             align="left"
+            slotClassName={styles.slotRed}
           />
         </div>
       </div>

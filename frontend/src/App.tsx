@@ -39,7 +39,11 @@ function Navbar({
       className={`${styles.navbar} ${isCompact ? styles.navbarCompact : ''}`}
       role="banner"
     >
-      <div className={styles.navContainer}>
+      <div
+        className={`${styles.navContainer} ${
+          session ? styles.navContainerWithSession : ''
+        }`}
+      >
         <div className={styles.navBrand}>
           <h1 className={styles.logo} aria-label="Parqués">
             {TITLE_LETTERS.map((letter, index) => (
@@ -65,24 +69,26 @@ function Navbar({
               />
               <span className={styles.sessionName}>{session.username}</span>
             </div>
-            {showStatsButton && (
+            <div className={styles.navActions}>
+              {showStatsButton && (
+                <button
+                  type="button"
+                  disabled={!isConnected}
+                  className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
+                  onClick={onOpenStats}
+                >
+                  Estadísticas
+                </button>
+              )}
               <button
                 type="button"
                 disabled={!isConnected}
                 className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
-                onClick={onOpenStats}
+                onClick={onLogout}
               >
-                Estadísticas
+                Cerrar sesión
               </button>
-            )}
-            <button
-              type="button"
-              disabled={!isConnected}
-              className={`tactile-btn tactile-btn--secondary ${styles.logoutButton}`}
-              onClick={onLogout}
-            >
-              Cerrar sesión
-            </button>
+            </div>
           </div>
         )}
       </div>

@@ -28,21 +28,25 @@
 
 .headerRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
+  gap: 0.5rem 0.65rem;
 }
 
 .title {
   margin: 0;
+  min-width: 0;
   font-size: 1rem;
   font-weight: 800;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .timerPill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 0.2rem 0.6rem;
   border: 2px solid var(--ink);
   border-radius: 999px;
@@ -59,6 +63,7 @@
 
 .diceStage {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   min-height: 3.75rem;
@@ -194,6 +199,24 @@
 
 .initialBannerWinner {
   background-color: var(--status-success-soft);
+}
+
+@media (max-width: 600px) {
+  .primaryRollBtn {
+    min-height: 3.1rem;
+    padding: 0.78rem 1rem;
+    font-size: 1.02rem;
+  }
+
+  .panel {
+    padding: 0.9rem;
+    gap: 0.7rem;
+  }
+
+  .spriteDie {
+    width: 48px;
+    height: 48px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

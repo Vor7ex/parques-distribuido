@@ -72,3 +72,20 @@ def test_server_config_berkeley_max_skew_default_env_and_validation(
 
     with pytest.raises(ValueError):
         ServerConfig(berkeley_max_skew_ms=0)
+
+
+def test_server_config_cloud_port_fallback_and_static_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PORT is used as fallback when PARQUES_PORT is unset, and PARQUES_STATIC_DIR is parsed."""
+    monkeypatch.delenv("PARQUES_PORT", raising=False)
+    monkeypatch.setenv("PORT", "4321")
+    monkeypatch.setenv("PARQUES_STATIC_DIR", str(tmp_path))
+
+    cfg = ServerConfig.from_env()
+    assert cfg.port == 4321
+    assert cfg.static_dir == tmp_path
+
+    monkeypatch.setenv("PARQUES_PORT", "9090")
+    cfg_override = ServerConfig.from_env()
+    assert cfg_override.port == 9090

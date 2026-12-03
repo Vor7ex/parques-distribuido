@@ -70,11 +70,28 @@ El servidor quedará escuchando por defecto en `ws://localhost:8765` (o en la IP
 
 #### Opciones y variables de entorno del backend
 - `--host` / `PARQUES_HOST` (por defecto `0.0.0.0`)
-- `--port` / `PARQUES_PORT` (por defecto `8765`)
+- `--port` / `PARQUES_PORT` o `PORT` (por defecto `8765`)
 - `--db-path` / `PARQUES_DB_PATH` (por defecto `parques.db`)
+- `--static-dir` / `PARQUES_STATIC_DIR` (por defecto autodetecta `frontend/dist` si existe; usa `--no-static` para deshabilitarlo)
 - `PARQUES_TURN_TIMEOUT_SECONDS` (por defecto `60`)
 - `PARQUES_BERKELEY_TIMEOUT_MS` (por defecto `1500`)
 - `PARQUES_BERKELEY_MAX_SKEW_MS` (por defecto `5000`)
+
+---
+
+## 1.5. Modo Monolito y Despliegue en Nube (Railway / VPS)
+
+Una vez compilado el frontend (`cd frontend && npm run build`), el servidor Python sirve en el mismo puerto la aplicación web (`/`), el endpoint de salud (`/healthz`) y las conexiones WebSocket (`/ws`), detectando automáticamente `ws://` o `wss://` según el protocolo de la página:
+
+```bash
+cd frontend && npm ci && npm run build
+cd ../backend && python3 -m src.server --host 0.0.0.0 --port 8765 --db-path ./parques.db
+```
+
+El proyecto incluye un `Dockerfile` multi-etapa en la raíz pensado para despliegue directo como monolito en **Railway** (o cualquier plataforma compatible):
+- Compila `frontend/dist` con Node 22 y ejecuta `python -m src.server` leyendo `PORT`.
+- Expone el healthcheck HTTP `GET /healthz`.
+- Configura `PARQUES_DB_PATH=/data/parques.db` para persistir SQLite montando un volumen en `/data`.
 
 ---
 

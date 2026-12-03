@@ -68,6 +68,38 @@ export function advanceNode(
   return current;
 }
 
+export interface OnboardTokenRef {
+  id: number;
+  nodeId: NodeId;
+  color: PlayerColor;
+}
+
+/**
+ * Checks whether at least one full two-dice play exists (MOVE_SUM on one token
+ * or MOVE_SPLIT across two distinct tokens) without overshooting META.
+ */
+export function hasFullTwoDiceMove(
+  onboardTokens: readonly OnboardTokenRef[],
+  d1: number,
+  d2: number,
+): boolean {
+  if (onboardTokens.some((t) => advanceNode(t.nodeId, t.color, d1 + d2) !== null)) {
+    return true;
+  }
+  if (onboardTokens.length < 2) {
+    return false;
+  }
+  return onboardTokens.some(
+    (tokA) =>
+      advanceNode(tokA.nodeId, tokA.color, d1) !== null &&
+      onboardTokens.some(
+        (tokB) =>
+          tokB.id !== tokA.id &&
+          advanceNode(tokB.nodeId, tokB.color, d2) !== null,
+      ),
+  );
+}
+
 export function isSafeNode(nodeId: NodeId): boolean {
   return (
     SAFE_TRACK_NODES.has(nodeId) ||

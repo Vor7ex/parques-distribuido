@@ -34,6 +34,10 @@ VITE_WS_URL=ws://localhost:8765 npm run dev
 
 *(Para pruebas en múltiples máquinas de red local, sustituye `localhost` por la IP del host donde corre el servidor Python).*
 
+### 2.3. Modo Monolito (Un solo puerto HTTP + WebSocket)
+
+Si compilas primero el frontend (`cd frontend && npm run build`) sin `VITE_WS_URL`, el bundle detecta automáticamente el mismo origen (`ws://` o `wss://` en `/ws`) y `ParquesServer` sirve `frontend/dist` + `/healthz` + `/ws` en el mismo puerto (`--static-dir` o autodetectado; soporta `PORT` en plataformas cloud y `Dockerfile` multi-etapa en la raíz).
+
 ## 3. Comandos de Verificación Automatizada
 
 ```bash

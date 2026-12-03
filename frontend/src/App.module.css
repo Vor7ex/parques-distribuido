@@ -8,6 +8,7 @@
 .shell {
   max-width: 1200px;
   width: 100%;
+  min-width: 0;
   margin: 0 auto;
   padding: 1.5rem 1.5rem 2.5rem;
   display: flex;
@@ -55,11 +56,16 @@
 
 .navContainer {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
+  gap: 0.75rem 1rem;
   width: 100%;
   max-width: min(1560px, 98vw);
   margin: 0 auto;
+}
+
+.navContainerWithSession {
+  /* Inherits desktop 3-column centered grid; switches to flex on tablet/mobile */
 }
 
 .navBrand {
@@ -67,6 +73,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
 }
 
 .navUserSection {
@@ -74,12 +81,20 @@
   justify-self: end;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  flex-shrink: 0;
+  gap: 0.75rem;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: none;
   background: transparent;
   box-shadow: none;
+}
+
+.navActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
 }
 
 .logo {
@@ -164,8 +179,9 @@
 
 .main {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .mainMatch {
@@ -177,6 +193,7 @@
   margin: 0;
   padding: 0;
   width: 100%;
+  min-width: 0;
 }
 
 .sessionBar {
@@ -211,6 +228,7 @@
 .logoutButton {
   padding: 0.42rem 0.85rem;
   font-size: 0.84rem;
+  white-space: nowrap;
 }
 
 .logoutButton:disabled {
@@ -219,15 +237,100 @@
   transform: none;
 }
 
-@media (max-width: 720px) {
-  .navContainer {
-    flex-direction: column;
-    gap: 0.65rem;
+@media (max-width: 1040px) {
+  .navbar {
+    padding: 0.55rem 1.25rem;
   }
 
-  .navUserSection {
+  .navbarCompact {
+    padding: 0.4rem 1rem;
+  }
+
+  .navContainerWithSession {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    max-width: 100%;
+  }
+
+  .navContainerWithSession .navBrand {
+    justify-content: flex-start;
+    flex-shrink: 0;
+  }
+
+  .navContainerWithSession .navUserSection {
+    justify-content: flex-end;
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 680px) {
+  .navbar {
+    padding: 0.55rem 0.85rem;
+  }
+
+  .navbarCompact {
+    padding: 0.4rem 0.75rem;
+  }
+
+  .shell:not(.shellMatch) {
+    padding: 1rem 0.85rem 1.75rem;
+    gap: 1rem;
+  }
+
+  .logo {
+    font-size: clamp(1.75rem, 7vw, 2.35rem);
+  }
+
+  .navbarCompact .logo {
+    font-size: clamp(1.45rem, 5.8vw, 1.9rem);
+  }
+
+  .navContainerWithSession {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+  }
+
+  .navContainerWithSession .navBrand {
+    align-self: center;
+    justify-content: center;
+  }
+
+  .navContainerWithSession .navUserSection {
     width: 100%;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.45rem 0.6rem;
+  }
+
+  .sessionIdentity {
+    flex: 1 1 110px;
+    min-width: 0;
+    margin-right: auto;
+  }
+
+  .navActions {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 0.45rem;
+  }
+
+  .logoutButton {
+    padding: 0.38rem 0.72rem;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .shell:not(.shellMatch) {
+    padding: 0.75rem 0.65rem 1.5rem;
+  }
+
+  .logoutButton {
+    padding: 0.35rem 0.62rem;
+    font-size: 0.78rem;
   }
 }
 
